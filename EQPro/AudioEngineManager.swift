@@ -3,6 +3,7 @@ import AVFoundation
 import SwiftUI
 import Accelerate
 import MediaPlayer
+import AudioToolbox
 
 @MainActor
 final class AudioEngineManager: ObservableObject {
@@ -96,8 +97,18 @@ final class AudioEngineManager: ObservableObject {
     @Published var lpfFrequency: Double = 20000 { didSet { updateCrossover() } }
     @Published var crossoverEnabled = false { didSet { updateCrossover() } }
     @Published var compressorEnabled = false { didSet { dynamics.bypass = !compressorEnabled } }
-    @Published var compressorThreshold: Double = -18 { didSet { dynamics.threshold = Float(compressorThreshold) } }
-    @Published var compressorHeadroom: Double = 2 { didSet { dynamics.headRoom = Float(max(0, compressorHeadroom)) } }
+    @Published var compressorThreshold: Double = -18 {
+        didSet {
+            dynamics.auAudioUnit.parameterTree?
+                .parameter(withAddress: kDynamicsProcessorParam_Threshold)?.value = Float(compressorThreshold)
+        }
+    }
+    @Published var compressorHeadroom: Double = 2 {
+        didSet {
+            dynamics.auAudioUnit.parameterTree?
+                .parameter(withAddress: kDynamicsProcessorParam_HeadRoom)?.value = Float(max(0, compressorHeadroom))
+        }
+    }
     @Published var paramEnabled = true { didSet { updateDSPState() } }
     /// These three arrays are the channel currently being edited (see `paramEditsRight`).
     @Published var paramFrequency: [Double] = [100, 500, 2500, 8000] { didSet { commitParamEdit() } }
@@ -155,7 +166,15 @@ final class AudioEngineManager: ObservableObject {
     private var smartEQSpectrumSamples: [[Double]] = []
     private var micAnalysisSamples: [[Double]] = []
     private var micAnalysisTimer: Timer?
-    private let dynamics = AVAudioUnitDynamicsProcessor()
+    private let dynamics: AVAudioUnitEffect = {
+        let description = AudioComponentDescription(
+            componentType: kAudioUnitType_Effect,
+            componentSubType: kAudioUnitSubType_DynamicsProcessor,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0)
+        return AVAudioUnitEffect(audioComponentDescription: description)
+    }()
     private let micEngine = AVAudioEngine()
     private var signalNode: AVAudioSourceNode?
     private let signalState = SignalRenderState()
@@ -279,8 +298,10 @@ final class AudioEngineManager: ObservableObject {
         updateParametric()
         updateCrossover()
         dynamics.bypass = true
-        dynamics.threshold = Float(compressorThreshold)
-        dynamics.headRoom = Float(compressorHeadroom)
+        dynamics.auAudioUnit.parameterTree?
+            .parameter(withAddress: kDynamicsProcessorParam_Threshold)?.value = Float(compressorThreshold)
+        dynamics.auAudioUnit.parameterTree?
+            .parameter(withAddress: kDynamicsProcessorParam_HeadRoom)?.value = Float(max(0, compressorHeadroom))
     }
 
     private func commitParamEdit() {
@@ -362,52 +383,85 @@ final class AudioEngineManager: ObservableObject {
         // so the render callback does not enqueue a MainActor task for every audio buffer.
         let meterThrottle = AudioMeterThrottle(maximumUpdatesPerSecond: 12)
         mixer.installTap(onBus: 0, bufferSize: 8192, format: nil) { [weak self, meterThrottle] buffer, _ in
-            guard meterThrottle.shouldProcess(), let channel = buffer.floatChannelData else { return }
-            let frames = Int(buffer.frameLength)
-            guard frames > 0 else { return }
-            var sum: Double = 0
-            var peak: Float = 0
-            var cross = 0.0, leftEnergy = 0.0, rightEnergy = 0.0
-            if buffer.format.channelCount >= 2 {
-                for i in 0..<frames {
-                    let l = Double(channel[0][i]), r = Double(channel[1][i])
-                    cross += l * r; leftEnergy += l * l; rightEnergy += r * r
-                }
-            }
-            let correlation = buffer.format.channelCount >= 2 ? cross / sqrt(max(1e-12, leftEnergy * rightEnergy)) : 1.0
-            for c in 0..<Int(buffer.format.channelCount) {
-                for i in 0..<frames {
-                    let v = channel[c][i]
-                    sum += Double(v * v)
-                    peak = max(peak, abs(v))
-                }
-            }
-            let count = Double(frames * Int(buffer.format.channelCount))
-            let rms = 20 * log10(max(1e-6, sqrt(sum / count)))
-            let peakDB = 20 * log10(max(1e-6, Double(peak)))
-            let leftBins = Self.makeSpectrum(channel[0], count: frames, sampleRate: buffer.format.sampleRate)
-            let rightBins = buffer.format.channelCount >= 2
-                ? Self.makeSpectrum(channel[1], count: frames, sampleRate: buffer.format.sampleRate)
-                : leftBins
-            // A mono route is mirrored for display only; it is not represented as true stereo.
-            let bins = zip(leftBins, rightBins).map { ($0 + $1) * 0.5 }
+            guard meterThrottle.shouldProcess(), let snapshot = Self.makeMeterSnapshot(buffer) else { return }
             Task { @MainActor in
-                self?.outputRMS = rms
-                self?.outputPeak = peakDB
-                self?.spectrum = bins
-                self?.leftSpectrum = leftBins
-                self?.rightSpectrum = rightBins
+                self?.outputRMS = snapshot.rms
+                self?.outputPeak = snapshot.peakDB
+                self?.spectrum = snapshot.spectrum
+                self?.leftSpectrum = snapshot.leftSpectrum
+                self?.rightSpectrum = snapshot.rightSpectrum
                 if self?.rtaAverageEnabled == true {
-                    self?.averageSpectrum = zip(self?.averageSpectrum ?? [], bins).map { old, new in old <= -89 ? new : old * 0.85 + new * 0.15 }
+                    self?.averageSpectrum = zip(self?.averageSpectrum ?? [], snapshot.spectrum).map {
+                        $0 <= -89 ? $1 : $0 * 0.85 + $1 * 0.15
+                    }
                 } else {
-                    self?.averageSpectrum = bins
+                    self?.averageSpectrum = snapshot.spectrum
                 }
                 if self?.rtaPeakHoldEnabled == true {
-                    self?.peakHoldSpectrum = zip(self?.peakHoldSpectrum ?? [], bins).map { max($0, $1) }
+                    self?.peakHoldSpectrum = zip(self?.peakHoldSpectrum ?? [], snapshot.spectrum).map { max($0, $1) }
                 }
-                self?.stereoCorrelation = max(-1, min(1, correlation))
+                self?.stereoCorrelation = max(-1, min(1, snapshot.correlation))
             }
         }
+    }
+
+    private struct MeterSnapshot: Sendable {
+        let rms: Double
+        let peakDB: Double
+        let correlation: Double
+        let spectrum: [Double]
+        let leftSpectrum: [Double]
+        let rightSpectrum: [Double]
+    }
+
+    nonisolated private static func makeMeterSnapshot(_ buffer: AVAudioPCMBuffer) -> MeterSnapshot? {
+        guard let channel = buffer.floatChannelData, buffer.frameLength > 0 else { return nil }
+        let frames = Int(buffer.frameLength)
+        let channelCount = Int(buffer.format.channelCount)
+        guard channelCount > 0 else { return nil }
+
+        var sum = 0.0
+        var peak: Float = 0
+        var cross = 0.0
+        var leftEnergy = 0.0
+        var rightEnergy = 0.0
+
+        if channelCount >= 2 {
+            for frame in 0..<frames {
+                let left = Double(channel[0][frame])
+                let right = Double(channel[1][frame])
+                cross += left * right
+                leftEnergy += left * left
+                rightEnergy += right * right
+            }
+        }
+        for channelIndex in 0..<channelCount {
+            for frame in 0..<frames {
+                let value = channel[channelIndex][frame]
+                sum += Double(value * value)
+                peak = max(peak, abs(value))
+            }
+        }
+
+        let sampleCount = Double(frames * channelCount)
+        let rms = 20 * log10(max(1e-6, sqrt(sum / sampleCount)))
+        let peakDB = 20 * log10(max(1e-6, Double(peak)))
+        let correlation = channelCount >= 2
+            ? cross / sqrt(max(1e-12, leftEnergy * rightEnergy))
+            : 1.0
+        let leftBins = makeSpectrum(channel[0], count: frames, sampleRate: buffer.format.sampleRate)
+        let rightBins = channelCount >= 2
+            ? makeSpectrum(channel[1], count: frames, sampleRate: buffer.format.sampleRate)
+            : leftBins
+        let spectrum = zip(leftBins, rightBins).map { ($0 + $1) * 0.5 }
+
+        return MeterSnapshot(
+            rms: rms,
+            peakDB: peakDB,
+            correlation: correlation,
+            spectrum: spectrum,
+            leftSpectrum: leftBins,
+            rightSpectrum: rightBins)
     }
 
     nonisolated private static func makeSpectrum(_ samples: UnsafePointer<Float>, count: Int, sampleRate: Double) -> [Double] {

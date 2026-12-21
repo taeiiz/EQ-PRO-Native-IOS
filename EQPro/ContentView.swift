@@ -47,7 +47,7 @@ struct ContentView: View {
             }
             .fileImporter(
                 isPresented: $showingImporter,
-                allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav, .aiff, .flac],
+                allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav, .aiff, UTType(filenameExtension: "flac") ?? .audio],
                 allowsMultipleSelection: true
             ) { result in
                 switch result {
@@ -409,7 +409,7 @@ struct ContentView: View {
             consoleRow("PARAMETRIC EQ", active: audio.paramEnabled, detail: "4 bands")
             consoleRow("CROSSOVER FILTER", active: audio.crossoverEnabled, detail: "HPF / LPF")
             consoleRow("DYNAMICS", active: audio.compressorEnabled, detail: "Dynamics processor")
-            consoleRow("MASTER OUTPUT", active: !audio.isMuted, detail: "\(audio.masterGain + audio.trimGain, specifier: "%+.1f") dB")
+            consoleRow("MASTER OUTPUT", active: !audio.isMuted, detail: String(format: "%+.1f dB", audio.masterGain + audio.trimGain))
             HStack { meterLabel("RMS", audio.outputRMS); meterLabel("PEAK", audio.outputPeak) }
         }.panel()
     }

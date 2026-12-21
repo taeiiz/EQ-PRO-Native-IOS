@@ -159,7 +159,7 @@ final class StereoDSPRenderer {
         let buffers = UnsafeMutableAudioBufferListPointer(list)
         guard buffers.count > 0 else { return }
 
-        let interleavedInput = buffers.count == 1 && Int(buffers[0].mNumberOfChannels) >= 2
+        let interleavedInput = buffers.count == 1 && Int(buffers[0].mNumberChannels) >= 2
         let channels = interleavedInput ? 2 : min(buffers.count, 2)
         let samples = frameCount * channels
         guard samples <= capacity else { return }
@@ -167,7 +167,7 @@ final class StereoDSPRenderer {
         // 1) Gather into interleaved scratch A.
         if interleavedInput {
             guard let data = buffers[0].mData?.assumingMemoryBound(to: Float.self) else { return }
-            let stride = Int(buffers[0].mNumberOfChannels)
+            let stride = Int(buffers[0].mNumberChannels)
             for frame in 0..<frameCount {
                 a[frame * 2] = data[frame * stride]
                 a[frame * 2 + 1] = data[frame * stride + 1]
@@ -237,7 +237,7 @@ final class StereoDSPRenderer {
         // 4) Scatter back to the host buffers.
         if interleavedInput {
             guard let data = buffers[0].mData?.assumingMemoryBound(to: Float.self) else { return }
-            let stride = Int(buffers[0].mNumberOfChannels)
+            let stride = Int(buffers[0].mNumberChannels)
             for frame in 0..<frameCount {
                 data[frame * stride] = result[frame * 2]
                 data[frame * stride + 1] = result[frame * 2 + 1]

@@ -50,9 +50,17 @@ enum PresetSharing {
             let rightParam = [s.paramRightFrequency, s.paramRightGain, s.paramRightQ]
             let rightParamCount = rightParam.compactMap { $0 }.count
             guard rightParamCount == 0 || (rightParamCount == 3 && rightParam.allSatisfy { $0?.count == 4 }) else { return nil }
-            let numbers = s.gains + s.paramFrequency + s.paramGain + s.paramQ + (s.rightGains ?? [])
-                + (s.paramRightFrequency ?? []) + (s.paramRightGain ?? []) + (s.paramRightQ ?? [])
-                + [s.masterGain, s.trimGain, s.hpf, s.lpf, s.dynamicsThreshold, s.dynamicsHeadroom]
+            var numbers = s.gains
+            numbers.append(contentsOf: s.paramFrequency)
+            numbers.append(contentsOf: s.paramGain)
+            numbers.append(contentsOf: s.paramQ)
+            numbers.append(contentsOf: s.rightGains ?? [])
+            numbers.append(contentsOf: s.paramRightFrequency ?? [])
+            numbers.append(contentsOf: s.paramRightGain ?? [])
+            numbers.append(contentsOf: s.paramRightQ ?? [])
+            numbers.append(contentsOf: [
+                s.masterGain, s.trimGain, s.hpf, s.lpf, s.dynamicsThreshold, s.dynamicsHeadroom
+            ])
             guard numbers.allSatisfy({ $0.isFinite }) else { return nil }
             cleanScene = EQScene(
                 gains: s.gains.map { clamp($0, -12, 12) },
