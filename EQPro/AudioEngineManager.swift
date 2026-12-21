@@ -98,16 +98,10 @@ final class AudioEngineManager: ObservableObject {
     @Published var crossoverEnabled = false { didSet { updateCrossover() } }
     @Published var compressorEnabled = false { didSet { dynamics.bypass = !compressorEnabled } }
     @Published var compressorThreshold: Double = -18 {
-        didSet {
-            dynamics.auAudioUnit.parameterTree?
-                .parameter(withAddress: kDynamicsProcessorParam_Threshold)?.value = Float(compressorThreshold)
-        }
+        didSet { setDynamicsParameter(kDynamicsProcessorParam_Threshold, value: Float(compressorThreshold)) }
     }
     @Published var compressorHeadroom: Double = 2 {
-        didSet {
-            dynamics.auAudioUnit.parameterTree?
-                .parameter(withAddress: kDynamicsProcessorParam_HeadRoom)?.value = Float(max(0, compressorHeadroom))
-        }
+        didSet { setDynamicsParameter(kDynamicsProcessorParam_HeadRoom, value: Float(max(0, compressorHeadroom))) }
     }
     @Published var paramEnabled = true { didSet { updateDSPState() } }
     /// These three arrays are the channel currently being edited (see `paramEditsRight`).
@@ -298,10 +292,13 @@ final class AudioEngineManager: ObservableObject {
         updateParametric()
         updateCrossover()
         dynamics.bypass = true
+        setDynamicsParameter(kDynamicsProcessorParam_Threshold, value: Float(compressorThreshold))
+        setDynamicsParameter(kDynamicsProcessorParam_HeadRoom, value: Float(max(0, compressorHeadroom)))
+    }
+
+    private func setDynamicsParameter(_ parameter: AudioUnitParameterID, value: Float) {
         dynamics.auAudioUnit.parameterTree?
-            .parameter(withAddress: kDynamicsProcessorParam_Threshold)?.value = Float(compressorThreshold)
-        dynamics.auAudioUnit.parameterTree?
-            .parameter(withAddress: kDynamicsProcessorParam_HeadRoom)?.value = Float(max(0, compressorHeadroom))
+            .parameter(withAddress: AUParameterAddress(parameter))?.value = value
     }
 
     private func commitParamEdit() {
@@ -382,27 +379,30 @@ final class AudioEngineManager: ObservableObject {
         // RTA is a visual meter, not part of the audio path. Limit FFT/UI work to 12 Hz
         // so the render callback does not enqueue a MainActor task for every audio buffer.
         let meterThrottle = AudioMeterThrottle(maximumUpdatesPerSecond: 12)
-        mixer.installTap(onBus: 0, bufferSize: 8192, format: nil) { [weak self, meterThrottle] buffer, _ in
+        let meterHandler: (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self, meterThrottle] buffer, _ in
             guard meterThrottle.shouldProcess(), let snapshot = Self.makeMeterSnapshot(buffer) else { return }
-            Task { @MainActor in
-                self?.outputRMS = snapshot.rms
-                self?.outputPeak = snapshot.peakDB
-                self?.spectrum = snapshot.spectrum
-                self?.leftSpectrum = snapshot.leftSpectrum
-                self?.rightSpectrum = snapshot.rightSpectrum
-                if self?.rtaAverageEnabled == true {
-                    self?.averageSpectrum = zip(self?.averageSpectrum ?? [], snapshot.spectrum).map {
-                        $0 <= -89 ? $1 : $0 * 0.85 + $1 * 0.15
-                    }
-                } else {
-                    self?.averageSpectrum = snapshot.spectrum
-                }
-                if self?.rtaPeakHoldEnabled == true {
-                    self?.peakHoldSpectrum = zip(self?.peakHoldSpectrum ?? [], snapshot.spectrum).map { max($0, $1) }
-                }
-                self?.stereoCorrelation = max(-1, min(1, snapshot.correlation))
-            }
+            Task { @MainActor [weak self] in self?.applyMeterSnapshot(snapshot) }
         }
+        mixer.installTap(onBus: 0, bufferSize: 8192, format: nil, block: meterHandler)
+    }
+
+    private func applyMeterSnapshot(_ snapshot: MeterSnapshot) {
+        outputRMS = snapshot.rms
+        outputPeak = snapshot.peakDB
+        spectrum = snapshot.spectrum
+        leftSpectrum = snapshot.leftSpectrum
+        rightSpectrum = snapshot.rightSpectrum
+        if rtaAverageEnabled {
+            averageSpectrum = zip(averageSpectrum, snapshot.spectrum).map {
+                $0 <= -89 ? $1 : $0 * 0.85 + $1 * 0.15
+            }
+        } else {
+            averageSpectrum = snapshot.spectrum
+        }
+        if rtaPeakHoldEnabled {
+            peakHoldSpectrum = zip(peakHoldSpectrum, snapshot.spectrum).map { max($0, $1) }
+        }
+        stereoCorrelation = max(-1, min(1, snapshot.correlation))
     }
 
     private struct MeterSnapshot: Sendable {
