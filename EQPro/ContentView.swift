@@ -1,11 +1,10 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject private var audio: AudioEngineManager
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showingImporter = false
-    @State private var showingFolderImporter = false
     @State private var showingScanner = false
     @State private var strongFactory = true
     @State private var qrPreset: EQPreset?
@@ -45,18 +44,6 @@ struct ContentView: View {
                     audio.stopSignalGenerator()
                 }
             }
-            .fileImporter(
-                isPresented: $showingImporter,
-                allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav, .aiff, UTType(filenameExtension: "flac") ?? .audio],
-                allowsMultipleSelection: true
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    audio.importAudios(from: urls)
-                case .failure(let error):
-                    audio.errorMessage = "เลือกไฟล์ไม่สำเร็จ: \(error.localizedDescription)"
-                }
-            }
             .alert("ข้อผิดพลาด", isPresented: Binding(
                 get: { audio.errorMessage != nil },
                 set: { if !$0 { audio.errorMessage = nil } }
@@ -80,10 +67,14 @@ struct ContentView: View {
     }
 
     private var header: some View {
+        VStack(spacing: 0) {
         HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("EQ PRO").font(.system(size: 25, weight: .black, design: .rounded))
-                Text("NATIVE AUDIO PROCESSOR").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.gray)
+            HStack(spacing: 10) {
+                LogoMark(active: audio.isPlaying)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("EQ PRO").font(.system(size: 25, weight: .black, design: .rounded))
+                    Text(th("NATIVE AUDIO PROCESSOR")).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.gray)
+                }
             }
             Spacer()
             Circle().fill(audio.isPlaying ? .green : .gray).frame(width: 8, height: 8)
@@ -97,27 +88,42 @@ struct ContentView: View {
         }
         .padding(.horizontal, 18)
         .padding(.top, 14)
-        .padding(.bottom, 16)
+        .padding(.bottom, 10)
+        LiveLevelStrip()
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
+        }
     }
 
     private var tabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(tabs, id: \.self) { tab in
-                    Button { if selectedTab == "MIC LAB" && tab != "MIC LAB" { audio.stopMicAnalysis() }; if selectedTab == "SIGNAL" && tab != "SIGNAL" { audio.stopSignalGenerator() }; selectedTab = tab } label: {
-                        Text(tab)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(selectedTab == tab ? .black : .gray)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 12)
-                            .background(selectedTab == tab ? Color.green : Color(white: 0.10))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+            ForEach(tabs, id: \.self) { tab in
+                Button {
+                    if selectedTab == "MIC LAB" && tab != "MIC LAB" { audio.stopMicAnalysis() }
+                    if selectedTab == "SIGNAL" && tab != "SIGNAL" { audio.stopSignalGenerator() }
+                    selectedTab = tab
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: tabSymbol(tab)).font(.system(size: 12, weight: .bold))
+                        Text(tabTitle(tab))
+                            .font(.system(size: 8, weight: .black, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Text(tabThai(tab))
+                            .font(.system(size: 8, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                     }
-                    .buttonStyle(.plain)
+                    .foregroundStyle(selectedTab == tab ? Color.black : Color.gray)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(selectedTab == tab ? Color.green : Color(white: 0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
         }
+        .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .background(Color(white: 0.045))
     }
@@ -126,7 +132,7 @@ struct ContentView: View {
     private func modulePanel(_ module: String) -> some View {
         switch module {
         case "STUDIO": studioPanel
-        case "RTA": analyzerPanel(title: "REAL-TIME ANALYZER", subtitle: "REAL OUTPUT • FFT 8192", values: audio.spectrum)
+        case "RTA": analyzerPanel(title: "REAL-TIME ANALYZER", subtitle: th("REAL OUTPUT • FFT 8192"), source: .output)
         case "SIGNAL": signalPanel
         case "EQ L/R": stereoPanel
         case "PARAM": parametricPanel
@@ -141,16 +147,16 @@ struct ContentView: View {
 
     private var studioPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionTitle("STUDIO PROCESSING", subtitle: "HPF / LPF • DYNAMICS • TRIM • STREAM CHECK")
-            Toggle("DSP ON / OFF (bypass EQ + FX)", isOn: $audio.dspEnabled).tint(.green)
-            Toggle("Crossover filters", isOn: $audio.crossoverEnabled).tint(.green)
-            valueSlider("HIGH-PASS", value: $audio.hpfFrequency, range: 20...2000, unit: "Hz")
-            valueSlider("LOW-PASS", value: $audio.lpfFrequency, range: 1000...20000, unit: "Hz")
+            sectionTitle(th("STUDIO PROCESSING"), subtitle: th("HPF / LPF • DYNAMICS • TRIM • STREAM CHECK"))
+            Toggle(th("DSP ON / OFF (bypass EQ + FX)"), isOn: $audio.dspEnabled).tint(.green)
+            Toggle(th("Crossover filters"), isOn: $audio.crossoverEnabled).tint(.green)
+            valueSlider(th("HIGH-PASS"), value: $audio.hpfFrequency, range: 20...2000, unit: "Hz")
+            valueSlider(th("LOW-PASS"), value: $audio.lpfFrequency, range: 1000...20000, unit: "Hz")
             Divider().overlay(.gray.opacity(0.3))
-            Toggle("Dynamics processor", isOn: $audio.compressorEnabled).tint(.green)
-            valueSlider("THRESHOLD", value: $audio.compressorThreshold, range: -60...0, unit: "dB")
-            valueSlider("HEADROOM", value: $audio.compressorHeadroom, range: 0...10, unit: "dB")
-            valueSlider("TRIM", value: $audio.trimGain, range: -12...12, unit: "dB")
+            Toggle(th("Dynamics processor"), isOn: $audio.compressorEnabled).tint(.green)
+            valueSlider(th("THRESHOLD"), value: $audio.compressorThreshold, range: -60...0, unit: "dB")
+            valueSlider(th("HEADROOM"), value: $audio.compressorHeadroom, range: 0...10, unit: "dB")
+            valueSlider(th("TRIM"), value: $audio.trimGain, range: -12...12, unit: "dB")
             Toggle("SAFE AUTO TRIM (ลด Trim เมื่อพีคใกล้ 0 dBFS)", isOn: $audio.autoTrimEnabled).tint(.green)
             if audio.autoTrimEnabled {
                 Text(audio.autoTrimActive ? "กำลังลดระดับเสียงเพื่อกันพีคเกิน" : "เฝ้าระวังพีค ปรับ Trim ได้ -12 ถึง 0 dB")
@@ -158,7 +164,7 @@ struct ContentView: View {
             }
             HStack {
                 Button("Smart EQ • 6 วินาที") { audio.smartEQFromOutput() }.buttonStyle(PanelButtonStyle(primary: true)).disabled(audio.isSmartEQAnalyzing)
-                Button("Stream Check") { audio.startStreamCheck() }.buttonStyle(PanelButtonStyle())
+                Button(th("Stream Check")) { audio.startStreamCheck() }.buttonStyle(PanelButtonStyle())
             }
             if audio.isSmartEQAnalyzing {
                 ProgressView(value: audio.smartEQProgress).tint(.green)
@@ -166,12 +172,12 @@ struct ContentView: View {
                     .font(.system(size: 10, design: .monospaced)).foregroundStyle(.green)
             }
             HStack {
-                Text("STREAM SOURCE")
+                Text(th("STREAM SOURCE"))
                 Spacer()
                 Picker("Source", selection: $audio.streamServiceLabel) {
-                    Text("Local File").tag("Local File")
-                    Text("Browser Audio").tag("Browser Audio")
-                    Text("External Input").tag("External Input")
+                    Text(th("Local File")).tag("Local File")
+                    Text(th("Browser Audio")).tag("Browser Audio")
+                    Text(th("External Input")).tag("External Input")
                 }.pickerStyle(.menu).tint(.green)
             }
             Text(audio.isStreamChecking ? "กำลังเก็บตัวอย่างระดับเสียง…" : "\(audio.streamServiceLabel) • ค่าเฉลี่ยล่าสุด: \(audio.streamCheckAverage, specifier: "%.1f") dBFS")
@@ -185,45 +191,39 @@ struct ContentView: View {
 
     private var prePostPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionTitle("PRE / POST ANALYZER", subtitle: "PRE-GRAPHIC EQ vs POST-MASTER • FFT 8192")
+            sectionTitle(th("PRE / POST ANALYZER"), subtitle: th("PRE-GRAPHIC EQ vs POST-MASTER • FFT 8192"))
             HStack {
-                Toggle("Peak Hold", isOn: $audio.rtaPeakHoldEnabled).tint(.green)
-                Toggle("Average", isOn: $audio.rtaAverageEnabled).tint(.green)
-                Button("Clear Peak") { audio.clearPeakHold() }.font(.system(size: 10)).tint(.green)
+                Toggle(th("Peak Hold"), isOn: $audio.rtaPeakHoldEnabled).tint(.green)
+                Toggle(th("Average"), isOn: $audio.rtaAverageEnabled).tint(.green)
+                Button(th("Clear Peak")) { audio.clearPeakHold() }.font(.system(size: 10)).tint(.green)
             }
             Text("PRE • ก่อน Parametric / Crossover / Master") .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(.cyan)
-            spectrumBars(audio.preSpectrum)
+            LEDSpectrum(source: .pre, height: 88)
             Text("POST • หลัง Master Output") .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(.green)
-            spectrumBars(audio.spectrum)
+            LEDSpectrum(source: .output, height: 88)
             if audio.rtaAverageEnabled {
-                Text("AVERAGED POST") .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.cyan)
-                spectrumBars(audio.averageSpectrum)
+                Text(th("AVERAGED POST")) .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.cyan)
+                LEDSpectrum(source: .average, height: 88)
             }
             if audio.rtaPeakHoldEnabled {
-                Text("PEAK HOLD") .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
-                spectrumBars(audio.peakHoldSpectrum)
+                Text(th("PEAK HOLD")) .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
+                LEDSpectrum(source: .peakHold, height: 88)
             }
             Text("ทั้งสองกราฟมาจาก Audio Tap จริงและใช้ FFT 8192 จุด โดย PRE tap อยู่หลังโมดูล L/R DSP (Graphic EQ → Parametric → Crossover → Gain) ส่วน POST tap อยู่ที่ Main Mixer")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
         }.panel()
     }
 
-    private func spectrumBars(_ values: [Double]) -> some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(values.indices, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 2).fill(Color.green.opacity(0.85))
-                    .frame(maxWidth: .infinity).frame(height: CGFloat(max(2, min(84, (values[i] + 90) * 0.95))))
-            }
-        }.frame(height: 88, alignment: .bottom)
-    }
-
     private var signalPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("SIGNAL GENERATOR", subtitle: "SINE / PINK NOISE TEST SOURCE")
-            Picker("Signal type", selection: $audio.signalType) { Text("Sine").tag("Sine"); Text("Pink Noise").tag("Pink Noise") }.pickerStyle(.segmented)
-            valueSlider("SINE FREQUENCY", value: $audio.signalFrequency, range: 20...20000, unit: "Hz")
+        let sine: Bool = audio.signalType != "Pink Noise"
+        let toneMarkers: [LEDMarker] = sine ? [LEDMarker(frequency: audio.signalFrequency, color: Color.cyan)] : []
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionTitle(th("SIGNAL GENERATOR"), subtitle: th("SINE / PINK NOISE TEST SOURCE"))
+            LEDSpectrum(source: .output, markers: toneMarkers, height: 84)
+            Picker("Signal type", selection: $audio.signalType) { Text(th("Sine")).tag("Sine"); Text(th("Pink Noise")).tag("Pink Noise") }.pickerStyle(.segmented)
+            valueSlider(th("SINE FREQUENCY"), value: $audio.signalFrequency, range: 20...20000, unit: "Hz")
                 .disabled(audio.signalType == "Pink Noise")
-            valueSlider("OUTPUT LEVEL", value: $audio.signalLevel, range: -60...0, unit: "dBFS")
+            valueSlider(th("OUTPUT LEVEL"), value: $audio.signalLevel, range: -60...0, unit: "dBFS")
             HStack {
                 Button("เริ่มสัญญาณ") { audio.startSignalGenerator() }.buttonStyle(PanelButtonStyle(primary: true))
                 Button("หยุดสัญญาณ") { audio.stopSignalGenerator() }.buttonStyle(PanelButtonStyle())
@@ -235,49 +235,98 @@ struct ContentView: View {
 
     private var stereoPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("STEREO / EQ L-R", subtitle: "LINK • CHANNEL MODE • OUTPUT METER")
+            sectionTitle(th("STEREO / EQ L-R"), subtitle: th("LINK • CHANNEL MODE • OUTPUT METER"))
             Picker("Listen", selection: $audio.listenMode) {
                 ForEach(ListenMode.allCases) { mode in Text(mode.label).tag(mode) }
             }
             .pickerStyle(.segmented)
             Text("LISTEN: Mono = L+R • Side = L−R • Left/Right ส่งช่องที่เลือกออกทั้งสองข้าง (เปลี่ยนเฉพาะเสียงที่ได้ยิน และมิเตอร์/กราฟหลังมิกเซอร์จะแสดงตามนี้) กลับ Stereo เมื่อใช้งานเสร็จ")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
-            HStack { meterLabel("OUTPUT RMS", audio.outputRMS); meterLabel("PEAK", audio.outputPeak) }
-            metricLabel("STEREO CORRELATION", audio.stereoCorrelation, unit: "")
-            Text("CHANNEL ANALYSIS • FFT 8192").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
-            Text("LEFT (L)").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.cyan)
-            spectrumBars(audio.leftSpectrum)
-            Text("RIGHT (R)").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
-            spectrumBars(audio.rightSpectrum)
+            HStack { LiveMeter(title: th("OUTPUT RMS"), kind: .rms); LiveMeter(title: th("PEAK"), kind: .peak) }
+            LiveMeter(title: th("STEREO CORRELATION"), kind: .correlation)
+            Text(th("CHANNEL ANALYSIS • FFT 8192")).font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+            Text(th("LEFT (L)")).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.cyan)
+            LEDSpectrum(source: .left, height: 88)
+            Text(th("RIGHT (R)")).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
+            LEDSpectrum(source: .right, height: 88)
             Text(audio.outputChannelCount >= 2
                  ? "แสดง FFT แยกจากช่องเอาต์พุต L/R จริง ปิด LINK แล้วเลือกช่อง L หรือ R ที่แท็บ MIX / EQ เพื่อปรับ Graphic EQ แยกอิสระ"
                  : "เอาต์พุตปัจจุบันเป็นโมโน กราฟ L/R จะแสดงข้อมูลเดียวกัน ไม่ใช่สัญญาณสเตอริโอแยกช่อง")
                 .font(.system(size: 11)).foregroundStyle(.orange)
-            Toggle("LINK L/R", isOn: $audio.eqLinked).tint(.green)
+            Toggle(th("LINK L/R"), isOn: $audio.eqLinked).tint(.green)
             Picker("Edit channel", selection: $audio.eqEditsRight) {
-                Text("EDIT L").tag(false)
-                Text("EDIT R").tag(true)
+                Text(th("EDIT L")).tag(false)
+                Text(th("EDIT R")).tag(true)
             }
             .pickerStyle(.segmented)
             .disabled(audio.eqLinked)
             HStack(spacing: 10) {
-                Button("COPY L→R") { audio.copyEQChannel(fromLeft: true) }
-                Button("COPY R→L") { audio.copyEQChannel(fromLeft: false) }
+                Button(th("COPY L→R")) { audio.copyEQChannel(fromLeft: true) }
+                Button(th("COPY R→L")) { audio.copyEQChannel(fromLeft: false) }
             }
             .font(.system(size: 10, weight: .bold, design: .monospaced))
             .tint(.cyan)
             .disabled(audio.eqLinked)
-            Button("FLAT Graphic EQ") { audio.resetEQ() }.tint(.green)
+            Button(th("FLAT Graphic EQ")) { audio.resetEQ() }.tint(.green)
         }.panel()
+    }
+
+    private func openAudioPicker() {
+        audio.logEvent("picker: open (files)")
+        let shown = DocumentPicker.present(types: Self.audioImportTypes, asCopy: true, multiple: true, onPick: { urls in
+            audio.logEvent("picker: picked \(urls.count) file(s)")
+            audio.importAudios(from: urls)
+        }, onCancel: {
+            audio.logEvent("picker: cancelled")
+        })
+        if !shown { audio.errorMessage = "เปิดหน้าต่างเลือกไฟล์ไม่ได้" }
+    }
+
+    private func openFolderPicker() {
+        audio.logEvent("picker: open (folder)")
+        let shown = DocumentPicker.present(types: [UTType.folder], asCopy: false, multiple: false, onPick: { urls in
+            audio.logEvent("picker: folder picked")
+            if let folder = urls.first { audio.importFolder(folder) }
+        }, onCancel: {
+            audio.logEvent("picker: cancelled")
+        })
+        if !shown { audio.errorMessage = "เปิดหน้าต่างเลือกโฟลเดอร์ไม่ได้" }
+    }
+
+    private static let audioImportTypes: [UTType] = {
+        var types: [UTType] = [.audio, .mp3, .mpeg4Audio, .wav, .aiff]
+        if let flac = UTType(filenameExtension: "flac") { types.append(flac) }
+        return types
+    }()
+
+    private func bandDisplayValue(_ index: Int) -> Double {
+        editingRightChannel ? audio.rightBandGains[index] : audio.bandGains[index]
     }
 
     private var editingRightChannel: Bool { audio.eqEditsRight && !audio.eqLinked }
 
+    private var paramLEDMarkers: [LEDMarker] {
+        var list: [LEDMarker] = []
+        let count: Int = min(4, audio.paramFrequency.count)
+        for index in 0..<count {
+            let color: Color = index == selectedParamBand ? Color.cyan : Color.gray
+            list.append(LEDMarker(frequency: audio.paramFrequency[index], color: color))
+        }
+        return list
+    }
+
+    private var crossoverLEDMarkers: [LEDMarker] {
+        var list: [LEDMarker] = []
+        if audio.hpfFrequency > 20 { list.append(LEDMarker(frequency: audio.hpfFrequency, color: Color.orange)) }
+        if audio.lpfFrequency < 20000 { list.append(LEDMarker(frequency: audio.lpfFrequency, color: Color.blue)) }
+        return list
+    }
+
     private var parametricPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack { sectionTitle("PARAMETRIC EQ", subtitle: "4 PEAKING FILTERS • INDEPENDENT L/R"); Spacer(); Toggle("ON", isOn: $audio.paramEnabled).labelsHidden().tint(.green) }
+            HStack { sectionTitle(th("PARAMETRIC EQ"), subtitle: th("4 PEAKING FILTERS • INDEPENDENT L/R")); Spacer(); Toggle(th("ON"), isOn: $audio.paramEnabled).labelsHidden().tint(.green) }
             HStack(spacing: 12) {
-                Toggle("LINK L/R", isOn: $audio.paramLinked).tint(.green)
+                Toggle(th("LINK L/R"), isOn: $audio.paramLinked).tint(.green)
                 Picker("Edit channel", selection: $audio.paramEditsRight) {
                     Text("L").tag(false)
                     Text("R").tag(true)
@@ -288,13 +337,14 @@ struct ContentView: View {
             }
             .font(.system(size: 10, weight: .bold, design: .monospaced))
             Picker("Band", selection: $selectedParamBand) { ForEach(0..<4, id: \.self) { Text("P\($0 + 1)").tag($0) } }.pickerStyle(.segmented)
+            LEDSpectrum(source: .output, markers: paramLEDMarkers, height: 72)
             paramResponseGraph
                 .frame(height: 190)
             HStack {
                 Text("ลากจุด P\(selectedParamBand + 1) เพื่อปรับ Frequency / Gain")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
                 Spacer()
-                Button("UNDO") {
+                Button(th("UNDO")) {
                     if let f = paramUndoFrequency, let g = paramUndoGain {
                         audio.paramFrequency = f
                         audio.paramGain = g
@@ -306,10 +356,10 @@ struct ContentView: View {
                 .tint(.orange)
                 .disabled(paramUndoFrequency == nil || paramUndoGain == nil)
             }
-            valueSlider("FREQUENCY", value: Binding(get: { audio.paramFrequency[selectedParamBand] }, set: { var v = audio.paramFrequency; v[selectedParamBand] = $0; audio.paramFrequency = v }), range: 20...20000, unit: "Hz")
-            valueSlider("GAIN", value: Binding(get: { audio.paramGain[selectedParamBand] }, set: { var v = audio.paramGain; v[selectedParamBand] = $0; audio.paramGain = v }), range: -12...12, unit: "dB")
-            valueSlider("Q / BANDWIDTH", value: Binding(get: { audio.paramQ[selectedParamBand] }, set: { var v = audio.paramQ; v[selectedParamBand] = $0; audio.paramQ = v }), range: 0.1...5, unit: "Q")
-            Button("FLAT PARAM") { audio.paramGain = [0,0,0,0] }.tint(.green)
+            valueSlider(th("FREQUENCY"), value: Binding(get: { audio.paramFrequency[selectedParamBand] }, set: { var v = audio.paramFrequency; v[selectedParamBand] = $0; audio.paramFrequency = v }), range: 20...20000, unit: "Hz")
+            valueSlider(th("GAIN"), value: Binding(get: { audio.paramGain[selectedParamBand] }, set: { var v = audio.paramGain; v[selectedParamBand] = $0; audio.paramGain = v }), range: -12...12, unit: "dB")
+            valueSlider(th("Q / BANDWIDTH"), value: Binding(get: { audio.paramQ[selectedParamBand] }, set: { var v = audio.paramQ; v[selectedParamBand] = $0; audio.paramQ = v }), range: 0.1...5, unit: "Q")
+            Button(th("FLAT PARAM")) { audio.paramGain = [0,0,0,0] }.tint(.green)
             Text("P1–P4 ทำงานต่อจาก Graphic EQ ในโมดูล DSP เดียวกัน ปิด LINK L/R แล้วเลือก L หรือ R เพื่อปรับแยกช่อง; ค่าความถี่ Gain และ Q เปลี่ยนฟิลเตอร์จริง")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
         }.panel()
@@ -327,10 +377,14 @@ struct ContentView: View {
             let points = (0..<241).map { step -> CGPoint in
                 let x = CGFloat(step) / 240
                 let frequency = 20.0 * pow(1000.0, Double(x))
-                let gain = (0..<4).reduce(0.0) { total, index in
-                    let q = max(0.1, audio.paramQ[index])
-                    let distance = log2(frequency / max(20, audio.paramFrequency[index]))
-                    return total + audio.paramGain[index] * exp(-0.5 * pow(distance * q * 1.8, 2))
+                var gain: Double = 0
+                for index in 0..<4 {
+                    let q: Double = max(0.1, audio.paramQ[index])
+                    let centre: Double = max(20, audio.paramFrequency[index])
+                    let distance: Double = log2(frequency / centre)
+                    let scaled: Double = distance * q * 1.8
+                    let weight: Double = exp(-0.5 * scaled * scaled)
+                    gain += audio.paramGain[index] * weight
                 }
                 let y = top + CGFloat(12 - max(-12, min(12, gain))) / 24 * plotHeight
                 return CGPoint(x: left + x * plotWidth, y: y)
@@ -403,23 +457,24 @@ struct ContentView: View {
 
     private var consolePanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("DSP CONSOLE", subtitle: "LIVE SIGNAL CHAIN")
-            consoleRow("FILE PLAYER", active: audio.currentFileName != nil, detail: audio.currentFileName ?? "No source")
-            consoleRow("31-BAND GRAPHIC EQ", active: audio.isEQEnabled, detail: "AVAudioUnitEQ")
-            consoleRow("PARAMETRIC EQ", active: audio.paramEnabled, detail: "4 bands")
-            consoleRow("CROSSOVER FILTER", active: audio.crossoverEnabled, detail: "HPF / LPF")
-            consoleRow("DYNAMICS", active: audio.compressorEnabled, detail: "Dynamics processor")
-            consoleRow("MASTER OUTPUT", active: !audio.isMuted, detail: String(format: "%+.1f dB", audio.masterGain + audio.trimGain))
-            HStack { meterLabel("RMS", audio.outputRMS); meterLabel("PEAK", audio.outputPeak) }
+            sectionTitle(th("DSP CONSOLE"), subtitle: th("LIVE SIGNAL CHAIN"))
+            consoleRow(th("FILE PLAYER"), active: audio.currentFileName != nil, detail: audio.currentFileName ?? "No source")
+            consoleRow(th("31-BAND GRAPHIC EQ"), active: audio.isEQEnabled, detail: "AVAudioUnitEQ")
+            consoleRow(th("PARAMETRIC EQ"), active: audio.paramEnabled, detail: "4 bands")
+            consoleRow(th("CROSSOVER FILTER"), active: audio.crossoverEnabled, detail: "HPF / LPF")
+            consoleRow(th("DYNAMICS"), active: audio.compressorEnabled, detail: "Dynamics processor")
+            consoleRow(th("MASTER OUTPUT"), active: !audio.isMuted, detail: "\(audio.masterGain + audio.trimGain, specifier: "%+.1f") dB")
+            HStack { LiveMeter(title: th("RMS"), kind: .rms); LiveMeter(title: th("PEAK"), kind: .peak) }
         }.panel()
     }
 
     private var crossoverPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("CROSSOVER", subtitle: "LINKWITZ–RILEY LR4 • 24 DB/OCT")
-            Toggle("XOVER ON", isOn: $audio.crossoverEnabled).tint(.green)
-            valueSlider("HPF CUT", value: $audio.hpfFrequency, range: 20...2000, unit: "Hz")
-            valueSlider("LPF CUT", value: $audio.lpfFrequency, range: 1000...20000, unit: "Hz")
+            sectionTitle(th("CROSSOVER"), subtitle: th("LINKWITZ–RILEY LR4 • 24 DB/OCT"))
+            LEDSpectrum(source: .output, markers: crossoverLEDMarkers, height: 72)
+            Toggle(th("XOVER ON"), isOn: $audio.crossoverEnabled).tint(.green)
+            valueSlider(th("HPF CUT"), value: $audio.hpfFrequency, range: 20...2000, unit: "Hz")
+            valueSlider(th("LPF CUT"), value: $audio.lpfFrequency, range: 1000...20000, unit: "Hz")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach([(70.0, 1800.0), (80, 2000), (90, 2200), (100, 2400), (120, 3200), (150, 4000), (20, 20000)], id: \.0) { pair in
@@ -433,12 +488,12 @@ struct ContentView: View {
                 }
             }
             HStack {
-                Toggle("Ø INVERT L", isOn: $audio.polarityLeftInverted).tint(.orange)
-                Toggle("Ø INVERT R", isOn: $audio.polarityRightInverted).tint(.orange)
+                Toggle(th("Ø INVERT L"), isOn: $audio.polarityLeftInverted).tint(.orange)
+                Toggle(th("Ø INVERT R"), isOn: $audio.polarityRightInverted).tint(.orange)
             }
             .font(.system(size: 10, weight: .bold, design: .monospaced))
-            consoleRow("OUTPUT ROUTE", active: audio.outputChannelCount > 0, detail: audio.outputRouteName)
-            consoleRow("AVAILABLE CHANNELS", active: audio.outputChannelCount >= 6, detail: "\(audio.outputChannelCount) channels")
+            consoleRow(th("OUTPUT ROUTE"), active: audio.outputChannelCount > 0, detail: audio.outputRouteName)
+            consoleRow(th("AVAILABLE CHANNELS"), active: audio.outputChannelCount >= 6, detail: "\(audio.outputChannelCount) channels")
             Text("HPF และ LPF เป็น Linkwitz–Riley 4th order (LR4) จากโมดูล DSP ที่รวมแล้ว ยังไม่ได้วัด phase/ผลเสียงบนอุปกรณ์จริง และยังไม่มี routing แยกเอาต์พุตหลายช่อง แม้ฮาร์ดแวร์รายงานว่ามี 6 ช่องก็ตาม")
                 .font(.system(size: 11)).foregroundStyle(.orange)
         }.panel()
@@ -446,7 +501,7 @@ struct ContentView: View {
 
     private var micPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("MIC LAB", subtitle: "LIVE MICROPHONE INPUT LEVEL")
+            sectionTitle(th("MIC LAB"), subtitle: th("LIVE MICROPHONE INPUT LEVEL"))
             Picker("Analysis mode", selection: $audio.micAnalysisMode) {
                 ForEach(["Stereo", "Mono", "Side", "Left", "Right"], id: \.self) { Text($0).tag($0) }
             }.pickerStyle(.segmented)
@@ -456,19 +511,14 @@ struct ContentView: View {
                 Circle().fill(audio.isMicRunning ? .green : .gray).frame(width: 8, height: 8)
                 Text(audio.isMicRunning ? "MIC ACTIVE" : "MIC OFF").font(.system(size: 11, weight: .bold, design: .monospaced))
                 Spacer()
-                Text("\(audio.micRMS, specifier: "%.1f") dBFS").foregroundStyle(.green).font(.system(size: 14, weight: .bold, design: .monospaced))
+                LiveMeter(title: th("MIC"), kind: .micRMS).frame(width: 110)
             }
             HStack {
                 Button("เปิดไมโครโฟน") { audio.startMicAnalysis() }.buttonStyle(PanelButtonStyle(primary: true))
                 Button("หยุด") { audio.stopMicAnalysis() }.buttonStyle(PanelButtonStyle())
             }
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(audio.micSpectrum.indices, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 2).fill(Color.green.opacity(0.85))
-                        .frame(maxWidth: .infinity).frame(height: CGFloat(max(2, min(80, (audio.micSpectrum[i] + 90) * 0.9))))
-                }
-            }.frame(height: 84, alignment: .bottom)
-            Text("MIC 31-POINT SPECTRUM") .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+            MicSpectrumView()
+            Text(th("MIC 31-POINT SPECTRUM")) .font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
             HStack {
                 Button("1 · เก็บเสียงต้นแบบ • 6s") { audio.captureReferenceTone() }.buttonStyle(PanelButtonStyle()).disabled(!audio.isMicRunning || audio.isCapturingReference || audio.isAnalyzingMatch)
                 Button("2 · วิเคราะห์เพลง • 6s") { audio.analyzeReferenceMatch() }.buttonStyle(PanelButtonStyle()).disabled(!audio.isMicRunning || audio.referenceSpectrum == nil || audio.isCapturingReference || audio.isAnalyzingMatch)
@@ -479,7 +529,7 @@ struct ContentView: View {
                     .font(.system(size: 10, design: .monospaced)).foregroundStyle(.green)
                 Button("ยกเลิกการวิเคราะห์") { audio.cancelMicReferenceOperation() }.tint(.orange)
             }
-            valueSlider("MATCH STRENGTH", value: $audio.matchStrength, range: 0...1, unit: "×")
+            valueSlider(th("MATCH STRENGTH"), value: $audio.matchStrength, range: 0...1, unit: "×")
             Button("ใช้ค่า EQ ที่คำนวณได้") { audio.applyReferenceMatch() }.buttonStyle(PanelButtonStyle(primary: true)).disabled(!audio.matchReady)
             Text(audio.referenceSpectrum == nil ? "ยังไม่มี Reference" : "เก็บ Reference แล้ว • Match จำกัด ±4 dB ต่อแบนด์")
                 .font(.system(size: 10)).foregroundStyle(.green)
@@ -490,9 +540,9 @@ struct ContentView: View {
 
     private var tunePanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("TUNE LAB / SCENE MEMORY", subtitle: "A/B RECALL • STEREO FIELD")
-            HStack { meterLabel("RMS", audio.outputRMS); meterLabel("PEAK", audio.outputPeak) }
-            metricLabel("STEREO CORRELATION", audio.stereoCorrelation, unit: "")
+            sectionTitle(th("TUNE LAB / SCENE MEMORY"), subtitle: th("A/B RECALL • STEREO FIELD"))
+            HStack { LiveMeter(title: th("RMS"), kind: .rms); LiveMeter(title: th("PEAK"), kind: .peak) }
+            LiveMeter(title: th("STEREO CORRELATION"), kind: .correlation)
             HStack {
                 Button("เก็บ Scene A") { audio.saveSceneA() }.buttonStyle(PanelButtonStyle())
                 Button("เรียก A") { audio.recallSceneA() }.buttonStyle(PanelButtonStyle(primary: true))
@@ -506,28 +556,23 @@ struct ContentView: View {
         }.panel()
     }
 
-    private func analyzerPanel(title: String, subtitle: String, values: [Double]) -> some View {
+    private func analyzerPanel(title: String, subtitle: String, source: SpectrumSource) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle(title, subtitle: subtitle)
-            HStack { meterLabel("RMS", audio.outputRMS); meterLabel("PEAK", audio.outputPeak) }
+            HStack { LiveMeter(title: th("RMS"), kind: .rms); LiveMeter(title: th("PEAK"), kind: .peak) }
             HStack {
-                Toggle("Peak Hold", isOn: $audio.rtaPeakHoldEnabled).tint(.green)
-                Toggle("Average", isOn: $audio.rtaAverageEnabled).tint(.green)
-                Button("Clear") { audio.clearPeakHold() }.font(.system(size: 10)).tint(.green)
+                Toggle(th("Peak Hold"), isOn: $audio.rtaPeakHoldEnabled).tint(.green)
+                Toggle(th("Average"), isOn: $audio.rtaAverageEnabled).tint(.green)
+                Button(th("Clear")) { audio.clearPeakHold() }.font(.system(size: 10)).tint(.green)
             }
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(values.indices, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 2).fill(Color.green.opacity(0.85))
-                        .frame(maxWidth: .infinity).frame(height: CGFloat(max(2, min(100, (values[i] + 90) * 1.1))))
-                }
-            }.frame(height: 104, alignment: .bottom)
+            LEDSpectrum(source: source, height: 112)
             if audio.rtaAverageEnabled {
-                Text("AVERAGE").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.cyan)
-                spectrumBars(audio.averageSpectrum)
+                Text(th("AVERAGE")).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.cyan)
+                LEDSpectrum(source: .average, height: 88)
             }
             if audio.rtaPeakHoldEnabled {
-                Text("PEAK HOLD").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
-                spectrumBars(audio.peakHoldSpectrum)
+                Text(th("PEAK HOLD")).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
+                LEDSpectrum(source: .peakHold, height: 88)
             }
             Text("แสดงสเปกตรัมจาก FFT 8192 จุดของบัฟเฟอร์เสียงเอาต์พุตจริง ย่อเป็น 64 แถบความถี่ลอการิทึม ไม่ใช่ค่า dB SPL ที่สอบเทียบ")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
@@ -542,27 +587,20 @@ struct ContentView: View {
     }
 
 
-    private func meterLabel(_ title: String, _ value: Double) -> some View {
-        VStack(alignment: .leading, spacing: 3) { Text(title).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary); Text("\(value, specifier: "%.1f") dBFS").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(.green) }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func metricLabel(_ title: String, _ value: Double, unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
-            Text(String(format: "%.2f%@", value, unit)).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(.green)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private func consoleRow(_ title: String, active: Bool, detail: String) -> some View {
         HStack { Circle().fill(active ? .green : .gray).frame(width: 7, height: 7); Text(title).font(.system(size: 10, weight: .bold, design: .monospaced)); Spacer(); Text(detail).font(.system(size: 10)).foregroundStyle(.secondary) }
     }
 
     private var playerPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionTitle("AUDIO PLAYER", subtitle: "LOCAL FILE PLAYBACK")
+            sectionTitle(th("AUDIO PLAYER"), subtitle: th("LOCAL FILE PLAYBACK"))
+            NowPlayingCard(title: audio.currentFileName,
+                           position: audio.currentIndex.map { "\($0 + 1) / \(audio.queue.count)" },
+                           playing: audio.isPlaying)
             HStack(spacing: 10) {
-                Button { showingImporter = true } label: {
+                Button { openAudioPicker() } label: {
                     Label(audio.isImportingAudio ? "กำลังนำเข้า…" : "＋ เพลง", systemImage: "music.note")
+                        .lineLimit(1)
                         .font(.system(size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(16)
@@ -570,8 +608,10 @@ struct ContentView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
-                Button { showingFolderImporter = true } label: {
+                Button { openFolderPicker() } label: {
                     Label("＋ โฟลเดอร์", systemImage: "folder")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .font(.system(size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(16)
@@ -581,6 +621,11 @@ struct ContentView: View {
                 .buttonStyle(.plain)
             }
             .disabled(audio.isImportingAudio)
+            if !audio.importStatus.isEmpty {
+                Text(audio.importStatus)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color.green)
+            }
             if audio.isImportingAudio {
                 ProgressView("กำลังคัดลอกและตรวจสอบไฟล์เสียง…")
                     .tint(.white)
@@ -590,14 +635,8 @@ struct ContentView: View {
                 Text(audio.currentFileName ?? "ยังไม่ได้เลือกไฟล์")
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(2)
-                HStack {
-                    Text(audio.formattedTime(audio.currentTime))
-                    Slider(value: Binding(get: { audio.currentTime }, set: { audio.seek(to: $0) }),
-                           in: 0...max(audio.duration, 0.1))
-                    Text(audio.formattedTime(audio.duration))
-                }
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
+                LivePlaybackBar()
+                    .foregroundStyle(.secondary)
             }
             Toggle("วนเล่นซ้ำ (Loop)", isOn: $audio.loopPlayback).tint(.green)
             HStack(spacing: 12) {
@@ -628,7 +667,7 @@ struct ContentView: View {
             }
             .font(.system(size: 12))
             HStack {
-                Toggle("Auto DJ", isOn: $audio.autoDJEnabled).tint(.orange)
+                Toggle(th("Auto DJ"), isOn: $audio.autoDJEnabled).tint(.orange)
                 Picker("เฟดข้ามเพลง", selection: $audio.crossfadeSeconds) {
                     ForEach(0...12, id: \.self) { Text($0 == 0 ? "ปิดเฟด" : "\($0) วิ").tag($0) }
                 }
@@ -651,15 +690,6 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
         }
         .panel()
-        .fileImporter(isPresented: $showingFolderImporter, allowedContentTypes: [.folder],
-                      allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first { audio.importFolder(url) }
-            case .failure(let error):
-                audio.errorMessage = "เลือกโฟลเดอร์ไม่สำเร็จ: \(error.localizedDescription)"
-            }
-        }
     }
 
     private var queueList: some View {
@@ -711,7 +741,7 @@ struct ContentView: View {
     private var equalizerPanel: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                sectionTitle("GRAPHIC EQ", subtitle: "31 BAND • INDEPENDENT L/R DSP")
+                sectionTitle(th("GRAPHIC EQ"), subtitle: th("31 BAND • INDEPENDENT L/R DSP"))
                 Spacer()
                 Toggle("EQ", isOn: $audio.isEQEnabled).labelsHidden().tint(.green)
             }
@@ -728,19 +758,19 @@ struct ContentView: View {
             }
             .font(.system(size: 10, weight: .bold, design: .monospaced))
             HStack(spacing: 10) {
-                Button { audio.undoEQ() } label: { Label("UNDO", systemImage: "arrow.uturn.backward") }
+                Button { audio.undoEQ() } label: { Label(th("UNDO"), systemImage: "arrow.uturn.backward") }
                     .disabled(!audio.canUndoEQ)
-                Button { audio.redoEQ() } label: { Label("REDO", systemImage: "arrow.uturn.forward") }
+                Button { audio.redoEQ() } label: { Label(th("REDO"), systemImage: "arrow.uturn.forward") }
                     .disabled(!audio.canRedoEQ)
                 Spacer()
-                Text("EQ HISTORY · 50 STEPS")
+                Text(th("EQ HISTORY · 50 STEPS"))
                     .font(.system(size: 9, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
             .font(.system(size: 10, weight: .bold, design: .monospaced))
             .tint(.green)
             HStack(spacing: 12) {
-                Toggle("LINK L/R", isOn: $audio.eqLinked).tint(.green)
+                Toggle(th("LINK L/R"), isOn: $audio.eqLinked).tint(.green)
                 Picker("Edit channel", selection: $audio.eqEditsRight) {
                     Text("L").tag(false)
                     Text("R").tag(true)
@@ -751,42 +781,14 @@ struct ContentView: View {
             }
             .font(.system(size: 10, weight: .bold, design: .monospaced))
             Picker("Band count", selection: $audio.selectedBandCount) {
-                Text("10 BAND").tag(10)
-                Text("31 BAND").tag(31)
+                Text(th("10 BAND")).tag(10)
+                Text(th("31 BAND")).tag(31)
             }
             .pickerStyle(.segmented)
-            ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .bottom, spacing: 8) {
-                ForEach(audio.displayBandIndices, id: \.self) { index in
-                    VStack(spacing: 8) {
-                        Text(String(format: "%+.0f", editingRightChannel ? audio.rightBandGains[index] : audio.bandGains[index]))
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.green)
-                            .onTapGesture { audio.setBand(index, gain: 0, right: editingRightChannel) }
-                        Slider(value: Binding(
-                            get: { editingRightChannel ? audio.rightBandGains[index] : audio.bandGains[index] },
-                            set: { audio.setBand(index, gain: $0, right: editingRightChannel) }
-                        ), in: -12...12, onEditingChanged: { editing in
-                            if editing { audio.beginBandEdit() } else { audio.endBandEdit() }
-                        })
-                        .tint(.green)
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: 30, height: 142)
-                        Text(freqLabel(audio.frequencies[index]))
-                            .font(.system(size: 8, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(-45))
-                            .frame(height: 28)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: 190)
-            .frame(minWidth: audio.selectedBandCount == 10 ? 320 : 760)
-            }
+            EQConsoleView(editingRight: editingRightChannel)
             Divider().overlay(Color.gray.opacity(0.3))
             HStack {
-                Text("MASTER GAIN")
+                Text(th("MASTER GAIN"))
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                 Spacer()
                 Text(String(format: "%+.1f dB", audio.masterGain))
@@ -795,14 +797,14 @@ struct ContentView: View {
             }
             Slider(value: $audio.masterGain, in: -12...12).tint(.green)
             HStack {
-                Button("FLAT") { audio.resetEQ() }
+                Button(th("FLAT")) { audio.resetEQ() }
                 Spacer()
-                Button("SAVE PRESET") { showingPresetName = true }
+                Button(th("SAVE PRESET")) { showingPresetName = true }
             }
             .font(.system(size: 11, weight: .bold, design: .monospaced))
             .tint(.green)
             Divider().overlay(.gray.opacity(0.3))
-            Text("QUICK MIX PRESETS").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+            Text(th("QUICK MIX PRESETS")).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 ForEach(["Bass Tight", "Vocal Clear", "Comfort", "Bass -6"], id: \.self) { name in
                     Button(name) { audio.applyQuickMixPreset(name) }.buttonStyle(PanelButtonStyle())
@@ -814,7 +816,7 @@ struct ContentView: View {
 
     private var presetsPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("PRESET LIBRARY", subtitle: "LOCAL FULL-DSP PRESETS • JSON IMPORT / EXPORT")
+            sectionTitle(th("PRESET LIBRARY"), subtitle: th("LOCAL FULL-DSP PRESETS • JSON IMPORT / EXPORT"))
             HStack {
                 ShareLink(item: audio.exportPresetsJSON()) {
                     Label("ส่งออกคลัง", systemImage: "square.and.arrow.up").font(.system(size: 11, weight: .bold))
@@ -906,41 +908,69 @@ struct ContentView: View {
 
     private var infoPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("NATIVE MODULE STATUS", subtitle: "NO WEBVIEW")
-            statusRow("Native audio playback", true, "AVAudioEngine + AVAudioPlayerNode")
-            statusRow("31-band graphic EQ", true, "Custom stereo DSP unit — 10 / 31 visible bands")
-            statusRow("Master gain", true, "Ramped output gain in the DSP unit")
-            statusRow("DSP ON/OFF", true, "Bypass tone-shaping stages; Dynamics remains active")
-            statusRow("Queue / folder import", true, "Multi-select, folder scan, next/prev, shuffle, repeat all; lock-screen controls")
-            statusRow("Auto DJ crossfade", true, "Two decks, equal-power overlap 1–12 s; shuffle + repeat all")
-            statusRow("Safe auto trim", true, "Lowers Trim when output peak nears 0 dBFS; recovers slowly")
-            statusRow("Loop playback", true, "Local player repeat mode")
-            statusRow("TDK 100 factory presets", true, "Ported curves, optional ◆ stronger variants; Listen Stereo/Mono/Side/L/R; per-track tone memory")
-            statusRow("Quick Mix presets", true, "Bass Tight / Vocal Clear / Comfort / Bass -6")
-            statusRow("Smart EQ 6-second analysis", true, "Averages 60 spectrum frames before applying correction")
-            statusRow("RTA Peak Hold", true, "Peak retention and manual clear")
-            statusRow("MIC analysis modes", true, "Stereo / Mono / Side / Left / Right spectrum selection")
-            statusRow("Reference Match", true, "6-second averaged reference and source analysis; correction capped ±4 dB")
-            statusRow("Local preset storage", true, "UserDefaults JSON")
-            statusRow("Output RMS / Peak", true, "Live main-mixer audio tap")
-            statusRow("RTA / PRE / POST FFT 8192", true, "Accelerate radix-2 FFT; 64 display bands")
-            statusRow("PARAM P1–P4 (independent L/R)", true, "4 peaking filters per channel in the DSP unit; LINK / EDIT L-R")
-            statusRow("HPF / LPF (LR4) / Dynamics", true, "LR4 filters in the DSP unit; AVAudioUnit dynamics processor")
-            statusRow("SIGNAL", true, "Sine + Pink Noise AVAudioSourceNode")
-            statusRow("MIC LAB", true, "Mic RMS, 31-point spectrum, reference match")
-            statusRow("SCENE A/B", true, "Persistent DSP state in UserDefaults")
-            statusRow("Independent L/R graphic EQ", true, "LINK / EDIT L-R / COPY; not yet tested on device")
-            statusRow("6 OUT / multichannel routing", false, "Requires verified multichannel route and channel mapping")
-            statusRow("QR / share-code presets", true, "QR generate + camera scan + EQPRO1 code; backup/restore of last state")
-            statusRow("Cloud preset library", false, "Needs a server; not available in this build")
-            statusRow("External app / system-wide EQ", false, "Not permitted by iOS app sandbox")
-            statusRow("MIC live monitor output", false, "Not enabled to avoid acoustic feedback without a safe monitor path")
+            sectionTitle(th("NATIVE MODULE STATUS"), subtitle: th("NO WEBVIEW"))
+            statusRow(th("Native audio playback"), true, "AVAudioEngine + AVAudioPlayerNode")
+            statusRow(th("31-band graphic EQ"), true, "Custom stereo DSP unit — 10 / 31 visible bands")
+            statusRow(th("Master gain"), true, "Ramped output gain in the DSP unit")
+            statusRow(th("DSP ON/OFF"), true, "Bypass tone-shaping stages; Dynamics remains active")
+            statusRow(th("Queue / folder import"), true, "Multi-select, folder scan, next/prev, shuffle, repeat all; lock-screen controls")
+            statusRow(th("Auto DJ crossfade"), true, "Two decks, equal-power overlap 1–12 s; shuffle + repeat all")
+            statusRow(th("Stereo DSP node"), audio.dspAvailable, audio.dspAvailable ? "Custom AUAudioUnit is in the audio graph" : "Not created: EQ/Crossover are bypassed")
+            statusRow("EQ SOLO / MUTE monitor (ฟังเฉพาะ / ปิดความถี่)", true, "Per-band band-pass solo and cascaded notch mute; listening only, not saved")
+            statusRow("LED spectrum + frequency markers (สเปกตรัม LED)", true, "EQ, PARAM, XOVER, SIGNAL, STEREO, RTA, PRE/POST")
+            statusRow(th("Safe auto trim"), true, "Lowers Trim when output peak nears 0 dBFS; recovers slowly")
+            statusRow(th("Loop playback"), true, "Local player repeat mode")
+            statusRow(th("TDK 100 factory presets"), true, "Ported curves, optional ◆ stronger variants; Listen Stereo/Mono/Side/L/R; per-track tone memory")
+            statusRow(th("Quick Mix presets"), true, "Bass Tight / Vocal Clear / Comfort / Bass -6")
+            statusRow(th("Smart EQ 6-second analysis"), true, "Averages 60 spectrum frames before applying correction")
+            statusRow(th("RTA Peak Hold"), true, "Peak retention and manual clear")
+            statusRow(th("MIC analysis modes"), true, "Stereo / Mono / Side / Left / Right spectrum selection")
+            statusRow(th("Reference Match"), true, "6-second averaged reference and source analysis; correction capped ±4 dB")
+            statusRow(th("Local preset storage"), true, "UserDefaults JSON")
+            statusRow(th("Output RMS / Peak"), true, "Live main-mixer audio tap")
+            statusRow(th("RTA / PRE / POST FFT 8192"), true, "Accelerate radix-2 FFT; 64 display bands")
+            statusRow(th("PARAM P1–P4 (independent L/R)"), true, "4 peaking filters per channel in the DSP unit; LINK / EDIT L-R")
+            statusRow(th("HPF / LPF (LR4) / Dynamics"), true, "LR4 filters in the DSP unit; AVAudioUnit dynamics processor")
+            statusRow(th("SIGNAL"), true, "Sine + Pink Noise AVAudioSourceNode")
+            statusRow(th("MIC LAB"), true, "Mic RMS, 31-point spectrum, reference match")
+            statusRow(th("SCENE A/B"), true, "Persistent DSP state in UserDefaults")
+            statusRow(th("Independent L/R graphic EQ"), true, "LINK / EDIT L-R / COPY; not yet tested on device")
+            statusRow(th("6 OUT / multichannel routing"), false, "Requires verified multichannel route and channel mapping")
+            statusRow(th("QR / share-code presets"), true, "QR generate + camera scan + EQPRO1 code; backup/restore of last state")
+            statusRow(th("Cloud preset library"), false, "Needs a server; not available in this build")
+            statusRow(th("External app / system-wide EQ"), false, "Not permitted by iOS app sandbox")
+            statusRow(th("MIC live monitor output"), false, "Not enabled to avoid acoustic feedback without a safe monitor path")
             Text("แอปประมวลผลเฉพาะเสียงที่เล่นภายใน EQ Pro ไม่สามารถปรับเสียงของแอปอื่นทั่วทั้ง iOS ได้")
                 .font(.system(size: 11))
                 .foregroundStyle(.orange)
                 .padding(.top, 8)
+            diagnosticsSection
         }
         .panel()
+    }
+
+    private var diagnosticsSection: some View {
+        let report: String = audio.diagnosticsReport()
+        return VStack(alignment: .leading, spacing: 8) {
+            Divider().padding(.vertical, 6)
+            Text(th("DIAGNOSTICS"))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color.green)
+            Text("ถ้าแอปมีปัญหา กดคัดลอกแล้วส่งข้อความนี้มา")
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+            Text(report)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(Color.gray)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 12) {
+                Button("คัดลอก") { UIPasteboard.general.string = report }
+                ShareLink(item: report) { Label("แชร์", systemImage: "square.and.arrow.up") }
+                Button("ล้าง log") { audio.clearEventLog() }
+            }
+            .font(.system(size: 11, weight: .bold))
+            .tint(.green)
+        }
     }
 
     private func sectionTitle(_ title: String, subtitle: String) -> some View {
@@ -970,7 +1000,7 @@ struct ContentView: View {
     }
 }
 
-private struct PanelButtonStyle: ButtonStyle {
+struct PanelButtonStyle: ButtonStyle {
     var primary = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -979,6 +1009,7 @@ private struct PanelButtonStyle: ButtonStyle {
             .background(primary ? Color.green : Color(white: 0.14))
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .opacity(configuration.isPressed ? 0.75 : 1)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
     }
 }
 
@@ -986,9 +1017,9 @@ private extension View {
     func panel() -> some View {
         self.padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(white: 0.075))
+            .background(LinearGradient(colors: [Color(white: 0.095), Color(white: 0.06)], startPoint: .top, endPoint: .bottom))
             .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.07), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
     }
 }
 
@@ -1018,3 +1049,4 @@ private struct QRPresetSheet: View {
         .presentationDetents([.medium, .large])
     }
 }
+

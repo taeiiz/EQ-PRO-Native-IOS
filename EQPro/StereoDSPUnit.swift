@@ -20,6 +20,8 @@ enum DSPCommand {
     case outputGainDB(Float)
     /// 0 stereo, 1 mono (L+R), 2 side (L-R), 3 left only, 4 right only
     case listenMode(Int)
+    /// SOLO frequency (0 = none), MUTE mask over the 31 EQ bands, width 0 narrow / 1 normal / 2 wide
+    case monitor(solo: Float, muteMask: UInt32, width: Int)
 }
 
 /// Lock-protected mailbox. `post` runs on any non-render thread. `drain` runs on the render
@@ -62,6 +64,7 @@ final class StereoDSPRenderer {
 
     private var graphic = StereoEQDSP(sampleRate: 48_000)
     private var parametric = StereoParametricEQDSP(sampleRate: 48_000)
+    private var monitor = MonitorFilterDSP(sampleRate: 48_000)
     private var highPass = StereoCrossoverDSP(sampleRate: 48_000, frequency: 20)
     private var lowPass = StereoCrossoverDSP(sampleRate: 48_000, frequency: 20_000)
 
@@ -104,6 +107,7 @@ final class StereoDSPRenderer {
         parametric.setSampleRate(rate)
         highPass.setSampleRate(rate)
         lowPass.setSampleRate(rate)
+        monitor.setSampleRate(rate)
     }
 
     func releaseResources() { freeScratch() }
@@ -143,6 +147,8 @@ final class StereoDSPRenderer {
             targetGain = powf(10, db / 20)
         case let .listenMode(mode):
             listenMode = mode
+        case let .monitor(solo, muteMask, width):
+            monitor.configure(soloFrequency: solo, muteMask: muteMask, width: width)
         }
     }
 
@@ -201,6 +207,12 @@ final class StereoDSPRenderer {
                                            frameCount: frameCount, channelCount: channels)
                 result = (result == c) ? a : c
             }
+        }
+
+        // Monitoring tools: SOLO / MUTE of chosen EQ frequencies (listening only).
+        if monitor.isActive {
+            monitor.processInterleaved(UnsafeMutableBufferPointer(start: result, count: samples),
+                                       frameCount: frameCount, channelCount: channels)
         }
 
         // 3) Output gain, ramped across the block to avoid zipper noise.
@@ -361,4 +373,5 @@ final class StereoDSPNode {
     func setPolarity(left: Bool, right: Bool) { mailbox.post(.polarity(left: left, right: right)) }
     func setOutputGain(db: Double) { mailbox.post(.outputGainDB(Float(db))) }
     func setListenMode(_ mode: Int) { mailbox.post(.listenMode(mode)) }
+    func setMonitor(solo: Float, muteMask: UInt32, width: Int) { mailbox.post(.monitor(solo: solo, muteMask: muteMask, width: width)) }
 }

@@ -8,6 +8,7 @@ struct EQProApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(audio)
+                .environmentObject(audio.meters)
                 .preferredColorScheme(.dark)
         }
     }

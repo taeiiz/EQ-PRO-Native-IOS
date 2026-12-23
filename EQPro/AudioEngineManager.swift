@@ -2,16 +2,22 @@ import Foundation
 import AVFoundation
 import SwiftUI
 import Accelerate
-import MediaPlayer
 import AudioToolbox
+import MediaPlayer
 
 @MainActor
 final class AudioEngineManager: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var currentFileName: String?
     @Published private(set) var duration: TimeInterval = 0
-    @Published private(set) var currentTime: TimeInterval = 0
-    @Published var errorMessage: String?
+    private(set) var currentTime: TimeInterval { get { meters.currentTime } set { meters.currentTime = newValue } }
+    @Published var errorMessage: String? {
+        didSet { if let message = errorMessage { logEvent("ERROR: " + message) } }
+    }
+    /// Newest last. Kept short; shown in the INFO tab and included in the diagnostics report.
+    @Published private(set) var eventLog: [String] = []
+    /// Fast-changing meter values (12 Hz). Kept out of this object so the whole UI does not redraw on every tick.
+    let meters = MeterHub()
     @Published private(set) var isImportingAudio = false
     @Published var masterGain: Double = 0 {
         didSet { updateMasterGain() }
@@ -25,6 +31,8 @@ final class AudioEngineManager: ObservableObject {
     @Published private(set) var queue: [QueueItem] = []
     @Published private(set) var currentIndex: Int?
     @Published var shuffleEnabled = false
+    @Published private(set) var importStatus = ""
+    var dspAvailable: Bool { lrDSP.isAvailable }
     /// 0 = off. Overlaps the end of a track with the start of the next (equal-power).
     @Published var crossfadeSeconds = 0
     @Published var autoDJEnabled = false {
@@ -57,11 +65,11 @@ final class AudioEngineManager: ObservableObject {
     private var autoTrimTimer: Timer?
     private var remoteCommandsConfigured = false
     @Published var micAnalysisMode = "Stereo" { didSet { micModeState.set(micAnalysisMode) } }
-    @Published private(set) var averageSpectrum: [Double] = Array(repeating: -90, count: 64)
+    private(set) var averageSpectrum: [Double] { get { meters.averageSpectrum } set { meters.averageSpectrum = newValue } }
     @Published var streamServiceLabel = "Local File"
     @Published private(set) var smartEQProgress: Double = 0
     @Published private(set) var isSmartEQAnalyzing = false
-    @Published private(set) var peakHoldSpectrum: [Double] = Array(repeating: -90, count: 64)
+    private(set) var peakHoldSpectrum: [Double] { get { meters.peakHoldSpectrum } set { meters.peakHoldSpectrum = newValue } }
     @Published var rtaPeakHoldEnabled = true
     @Published var rtaAverageEnabled = false
     /// LEFT channel gains (and both channels while `eqLinked` is on).
@@ -89,20 +97,16 @@ final class AudioEngineManager: ObservableObject {
     private var eqUndoStack: [[Double]] = []
     private var eqRedoStack: [[Double]] = []
     private var isBandEditInProgress = false
-    @Published private(set) var outputRMS: Double = -120
-    @Published private(set) var outputPeak: Double = -120
+    private(set) var outputRMS: Double { get { meters.outputRMS } set { meters.outputRMS = newValue } }
+    private(set) var outputPeak: Double { get { meters.outputPeak } set { meters.outputPeak = newValue } }
     @Published private(set) var outputRouteName: String = "Unknown"
     @Published private(set) var outputChannelCount: Int = 0
     @Published var hpfFrequency: Double = 20 { didSet { updateCrossover() } }
     @Published var lpfFrequency: Double = 20000 { didSet { updateCrossover() } }
     @Published var crossoverEnabled = false { didSet { updateCrossover() } }
     @Published var compressorEnabled = false { didSet { dynamics.bypass = !compressorEnabled } }
-    @Published var compressorThreshold: Double = -18 {
-        didSet { setDynamicsParameter(kDynamicsProcessorParam_Threshold, value: Float(compressorThreshold)) }
-    }
-    @Published var compressorHeadroom: Double = 2 {
-        didSet { setDynamicsParameter(kDynamicsProcessorParam_HeadRoom, value: Float(max(0, compressorHeadroom))) }
-    }
+    @Published var compressorThreshold: Double = -18 { didSet { dynamics.threshold = Float(compressorThreshold) } }
+    @Published var compressorHeadroom: Double = 2 { didSet { dynamics.headRoom = Float(max(0, compressorHeadroom)) } }
     @Published var paramEnabled = true { didSet { updateDSPState() } }
     /// These three arrays are the channel currently being edited (see `paramEditsRight`).
     @Published var paramFrequency: [Double] = [100, 500, 2500, 8000] { didSet { commitParamEdit() } }
@@ -132,8 +136,8 @@ final class AudioEngineManager: ObservableObject {
     @Published var trimGain: Double = 0 { didSet { updateTrim() } }
     @Published var isMuted = false { didSet { engine.mainMixerNode.outputVolume = isMuted ? 0 : 1 } }
     @Published var isMicRunning = false
-    @Published private(set) var micRMS: Double = -120
-    @Published private(set) var micSpectrum: [Double] = Array(repeating: -90, count: 31)
+    private(set) var micRMS: Double { get { meters.micRMS } set { meters.micRMS = newValue } }
+    private(set) var micSpectrum: [Double] { get { meters.micSpectrum } set { meters.micSpectrum = newValue } }
     @Published private(set) var referenceSpectrum: [Double]?
     @Published private(set) var matchGains: [Double] = Array(repeating: 0, count: 31)
     @Published private(set) var matchReady = false
@@ -145,11 +149,11 @@ final class AudioEngineManager: ObservableObject {
     @Published var signalLevel: Double = -18 { didSet { signalState.set(frequency: signalFrequency, level: signalLevel) } }
     @Published var signalType = "Sine" { didSet { signalState.set(type: signalType) } }
     @Published var isSignalRunning = false
-    @Published private(set) var stereoCorrelation: Double = 0
-    @Published private(set) var spectrum: [Double] = Array(repeating: -90, count: 64)
-    @Published private(set) var leftSpectrum: [Double] = Array(repeating: -90, count: 64)
-    @Published private(set) var rightSpectrum: [Double] = Array(repeating: -90, count: 64)
-    @Published private(set) var preSpectrum: [Double] = Array(repeating: -90, count: 64)
+    private(set) var stereoCorrelation: Double { get { meters.stereoCorrelation } set { meters.stereoCorrelation = newValue } }
+    private(set) var spectrum: [Double] { get { meters.spectrum } set { meters.spectrum = newValue } }
+    private(set) var leftSpectrum: [Double] { get { meters.leftSpectrum } set { meters.leftSpectrum = newValue } }
+    private(set) var rightSpectrum: [Double] { get { meters.rightSpectrum } set { meters.rightSpectrum = newValue } }
+    private(set) var preSpectrum: [Double] { get { meters.preSpectrum } set { meters.preSpectrum = newValue } }
     @Published var streamCheckSeconds: Int = 10
     @Published private(set) var streamCheckAverage: Double = -120
     @Published private(set) var isStreamChecking = false
@@ -160,15 +164,7 @@ final class AudioEngineManager: ObservableObject {
     private var smartEQSpectrumSamples: [[Double]] = []
     private var micAnalysisSamples: [[Double]] = []
     private var micAnalysisTimer: Timer?
-    private let dynamics: AVAudioUnitEffect = {
-        let description = AudioComponentDescription(
-            componentType: kAudioUnitType_Effect,
-            componentSubType: kAudioUnitSubType_DynamicsProcessor,
-            componentManufacturer: kAudioUnitManufacturer_Apple,
-            componentFlags: 0,
-            componentFlagsMask: 0)
-        return AVAudioUnitEffect(audioComponentDescription: description)
-    }()
+    private let dynamics = DynamicsProcessorNode()
     private let micEngine = AVAudioEngine()
     private var signalNode: AVAudioSourceNode?
     private let signalState = SignalRenderState()
@@ -259,7 +255,8 @@ final class AudioEngineManager: ObservableObject {
     private func configureSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.allowBluetooth, .allowAirPlay])
+            // .allowBluetooth / .allowAirPlay are only valid for playAndRecord and make setCategory fail (-50).
+            try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
         } catch {
             errorMessage = "ตั้งค่า Audio Session ไม่สำเร็จ: \(error.localizedDescription)"
@@ -292,13 +289,8 @@ final class AudioEngineManager: ObservableObject {
         updateParametric()
         updateCrossover()
         dynamics.bypass = true
-        setDynamicsParameter(kDynamicsProcessorParam_Threshold, value: Float(compressorThreshold))
-        setDynamicsParameter(kDynamicsProcessorParam_HeadRoom, value: Float(max(0, compressorHeadroom)))
-    }
-
-    private func setDynamicsParameter(_ parameter: AudioUnitParameterID, value: Float) {
-        dynamics.auAudioUnit.parameterTree?
-            .parameter(withAddress: AUParameterAddress(parameter))?.value = value
+        dynamics.threshold = Float(compressorThreshold)
+        dynamics.headRoom = Float(compressorHeadroom)
     }
 
     private func commitParamEdit() {
@@ -379,89 +371,66 @@ final class AudioEngineManager: ObservableObject {
         // RTA is a visual meter, not part of the audio path. Limit FFT/UI work to 12 Hz
         // so the render callback does not enqueue a MainActor task for every audio buffer.
         let meterThrottle = AudioMeterThrottle(maximumUpdatesPerSecond: 12)
-        let meterHandler: (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self, meterThrottle] buffer, _ in
-            guard meterThrottle.shouldProcess(), let snapshot = Self.makeMeterSnapshot(buffer) else { return }
-            Task { @MainActor [weak self] in self?.applyMeterSnapshot(snapshot) }
-        }
-        mixer.installTap(onBus: 0, bufferSize: 8192, format: nil, block: meterHandler)
-    }
-
-    private func applyMeterSnapshot(_ snapshot: MeterSnapshot) {
-        outputRMS = snapshot.rms
-        outputPeak = snapshot.peakDB
-        spectrum = snapshot.spectrum
-        leftSpectrum = snapshot.leftSpectrum
-        rightSpectrum = snapshot.rightSpectrum
-        if rtaAverageEnabled {
-            averageSpectrum = zip(averageSpectrum, snapshot.spectrum).map {
-                $0 <= -89 ? $1 : $0 * 0.85 + $1 * 0.15
+        mixer.installTap(onBus: 0, bufferSize: 8192, format: nil) { [weak self, meterThrottle] buffer, _ in
+            guard meterThrottle.shouldProcess(), let channel = buffer.floatChannelData else { return }
+            let frames = Int(buffer.frameLength)
+            guard frames > 0 else { return }
+            var sum: Double = 0
+            var peak: Float = 0
+            var cross = 0.0, leftEnergy = 0.0, rightEnergy = 0.0
+            if buffer.format.channelCount >= 2 {
+                for i in 0..<frames {
+                    let l = Double(channel[0][i]), r = Double(channel[1][i])
+                    cross += l * r; leftEnergy += l * l; rightEnergy += r * r
+                }
             }
-        } else {
-            averageSpectrum = snapshot.spectrum
-        }
-        if rtaPeakHoldEnabled {
-            peakHoldSpectrum = zip(peakHoldSpectrum, snapshot.spectrum).map { max($0, $1) }
-        }
-        stereoCorrelation = max(-1, min(1, snapshot.correlation))
-    }
-
-    private struct MeterSnapshot: Sendable {
-        let rms: Double
-        let peakDB: Double
-        let correlation: Double
-        let spectrum: [Double]
-        let leftSpectrum: [Double]
-        let rightSpectrum: [Double]
-    }
-
-    nonisolated private static func makeMeterSnapshot(_ buffer: AVAudioPCMBuffer) -> MeterSnapshot? {
-        guard let channel = buffer.floatChannelData, buffer.frameLength > 0 else { return nil }
-        let frames = Int(buffer.frameLength)
-        let channelCount = Int(buffer.format.channelCount)
-        guard channelCount > 0 else { return nil }
-
-        var sum = 0.0
-        var peak: Float = 0
-        var cross = 0.0
-        var leftEnergy = 0.0
-        var rightEnergy = 0.0
-
-        if channelCount >= 2 {
-            for frame in 0..<frames {
-                let left = Double(channel[0][frame])
-                let right = Double(channel[1][frame])
-                cross += left * right
-                leftEnergy += left * left
-                rightEnergy += right * right
+            let correlation = buffer.format.channelCount >= 2 ? cross / sqrt(max(1e-12, leftEnergy * rightEnergy)) : 1.0
+            for c in 0..<Int(buffer.format.channelCount) {
+                for i in 0..<frames {
+                    let v = channel[c][i]
+                    sum += Double(v * v)
+                    peak = max(peak, abs(v))
+                }
             }
-        }
-        for channelIndex in 0..<channelCount {
-            for frame in 0..<frames {
-                let value = channel[channelIndex][frame]
-                sum += Double(value * value)
-                peak = max(peak, abs(value))
+            let count = Double(frames * Int(buffer.format.channelCount))
+            let rms = 20 * log10(max(1e-6, sqrt(sum / count)))
+            let peakDB = 20 * log10(max(1e-6, Double(peak)))
+            let leftBins = Self.makeSpectrum(channel[0], count: frames, sampleRate: buffer.format.sampleRate)
+            let rightBins = buffer.format.channelCount >= 2
+                ? Self.makeSpectrum(channel[1], count: frames, sampleRate: buffer.format.sampleRate)
+                : leftBins
+            // A mono route is mirrored for display only; it is not represented as true stereo.
+            let bins = zip(leftBins, rightBins).map { ($0 + $1) * 0.5 }
+            Task { @MainActor in
+                guard let self else { return }
+                self.outputRMS = rms
+                self.outputPeak = peakDB
+                self.spectrum = bins
+                self.leftSpectrum = leftBins
+                self.rightSpectrum = rightBins
+                if self.rtaAverageEnabled {
+                    let previous: [Double] = self.averageSpectrum
+                    var merged: [Double] = []
+                    merged.reserveCapacity(min(previous.count, bins.count))
+                    for (old, new) in zip(previous, bins) {
+                        let smoothed: Double = old * 0.85 + new * 0.15
+                        merged.append(old <= -89 ? new : smoothed)
+                    }
+                    self.averageSpectrum = merged
+                } else {
+                    self.averageSpectrum = bins
+                }
+                if self.rtaPeakHoldEnabled {
+                    let held: [Double] = self.peakHoldSpectrum
+                    var peaks: [Double] = []
+                    peaks.reserveCapacity(min(held.count, bins.count))
+                    for (old, new) in zip(held, bins) { peaks.append(max(old, new)) }
+                    self.peakHoldSpectrum = peaks
+                }
+                let clamped: Double = max(-1.0, min(1.0, correlation))
+                self.stereoCorrelation = clamped
             }
         }
-
-        let sampleCount = Double(frames * channelCount)
-        let rms = 20 * log10(max(1e-6, sqrt(sum / sampleCount)))
-        let peakDB = 20 * log10(max(1e-6, Double(peak)))
-        let correlation = channelCount >= 2
-            ? cross / sqrt(max(1e-12, leftEnergy * rightEnergy))
-            : 1.0
-        let leftBins = makeSpectrum(channel[0], count: frames, sampleRate: buffer.format.sampleRate)
-        let rightBins = channelCount >= 2
-            ? makeSpectrum(channel[1], count: frames, sampleRate: buffer.format.sampleRate)
-            : leftBins
-        let spectrum = zip(leftBins, rightBins).map { ($0 + $1) * 0.5 }
-
-        return MeterSnapshot(
-            rms: rms,
-            peakDB: peakDB,
-            correlation: correlation,
-            spectrum: spectrum,
-            leftSpectrum: leftBins,
-            rightSpectrum: rightBins)
     }
 
     nonisolated private static func makeSpectrum(_ samples: UnsafePointer<Float>, count: Int, sampleRate: Double) -> [Double] {
@@ -478,7 +447,8 @@ final class AudioEngineManager: ObservableObject {
         if copied > 0 {
             for i in 0..<copied {
                 let sourceIndex = count - copied + i
-                let window = 0.5 - 0.5 * cos(2.0 * Double.pi * Double(i) / Double(nFFT - 1))
+                let phase: Double = 2.0 * Double.pi * Double(i) / Double(nFFT - 1)
+                let window: Double = 0.5 - 0.5 * cos(phase)
                 time[nFFT - copied + i] = samples[sourceIndex] * Float(window)
             }
         }
@@ -574,7 +544,7 @@ final class AudioEngineManager: ObservableObject {
         micAnalysisSamples.removeAll()
         micRMS = -120
         micSpectrum = Array(repeating: -90, count: 31)
-        do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.allowBluetooth, .allowAirPlay]) } catch { }
+        do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default) } catch { }
     }
 
     func smartEQFromOutput() {
@@ -814,7 +784,9 @@ final class AudioEngineManager: ObservableObject {
                     pink3 = 0.86650 * pink3 + white * 0.3104856
                     pink4 = 0.55000 * pink4 + white * 0.5329522
                     pink5 = -0.7616 * pink5 - white * 0.0168980
-                    raw = (pink0 + pink1 + pink2 + pink3 + pink4 + pink5 + white * 0.5362) * 0.11
+                    let pinkSum: Float = pink0 + pink1 + pink2 + pink3 + pink4 + pink5
+                    let whiteTerm: Float = white * 0.5362
+                    raw = (pinkSum + whiteTerm) * 0.11
                 } else {
                     raw = Float(sin(phase))
                 }
@@ -842,6 +814,7 @@ final class AudioEngineManager: ObservableObject {
         installOutputMeter()
         try engine.start()
         isConfigured = true
+        logEvent("engine started, DSP node \(lrDSP.isAvailable ? "ok" : "UNAVAILABLE")")
     }
 
     // MARK: - Import and queue
@@ -879,6 +852,8 @@ final class AudioEngineManager: ObservableObject {
         }
         isImportingAudio = true
         errorMessage = nil
+        importStatus = "กำลังนำเข้า \(sources.count) ไฟล์…"
+        logEvent("import start: \(sources.count) file(s)")
         let scoped = sources.map { ($0, $0.startAccessingSecurityScopedResource()) }
         Task { @MainActor [weak self] in
             var added: [QueueItem] = []
@@ -906,6 +881,8 @@ final class AudioEngineManager: ObservableObject {
             for url in extraScopes { url.stopAccessingSecurityScopedResource() }
             guard let self else { return }
             self.isImportingAudio = false
+            self.importStatus = "นำเข้าสำเร็จ \(added.count) ไฟล์" + (failed > 0 ? " • ไม่สำเร็จ \(failed)" : "")
+            self.logEvent("import done: ok=\(added.count) failed=\(failed)")
             if let first = added.first {
                 let shouldLoad = self.audioFile == nil || !self.isPlaying
                 self.queue.append(contentsOf: added)
@@ -956,6 +933,7 @@ final class AudioEngineManager: ObservableObject {
             duration = Double(file.length) / file.processingFormat.sampleRate
             currentTime = 0
             currentIndex = index
+            logEvent("load #\(index + 1) \(item.name) \(Int(file.processingFormat.sampleRate)) Hz \(file.processingFormat.channelCount) ch \(Int(duration)) s")
             updateNowPlaying()
             if autoRecallTone, hasSavedTone { recallToneForCurrentTrack() }
             if autoplay { togglePlayback() }
@@ -1012,6 +990,7 @@ final class AudioEngineManager: ObservableObject {
             incoming.play()
             fadeOutgoing = outgoing
             isCrossfading = true
+            logEvent("crossfade to #\(index + 1) over \(String(format: "%.1f", fade)) s")
             updateNowPlaying()
             let started = Date()
             crossfadeTimer?.invalidate()
@@ -1205,6 +1184,45 @@ final class AudioEngineManager: ObservableObject {
         }
     }
 
+    // MARK: - EQ monitoring: solo / mute of chosen frequencies
+
+    /// Band whose detail card is open in the EQ tab (index into the 31 frequencies).
+    @Published var selectedEQBand = 15
+    @Published private(set) var soloBand: Int?
+    @Published private(set) var mutedBands: Set<Int> = []
+    /// 0 narrow, 1 normal (about 1/3 octave), 2 wide
+    @Published var monitorWidth = 1 { didSet { pushMonitor() } }
+
+    func toggleSolo(_ band: Int) {
+        guard frequencies.indices.contains(band) else { return }
+        soloBand = (soloBand == band) ? nil : band
+        pushMonitor()
+        logEvent("solo " + (soloBand.map { "band \($0 + 1) \(Int(frequencies[$0])) Hz" } ?? "off"))
+    }
+
+    func toggleMute(_ band: Int) {
+        guard frequencies.indices.contains(band) else { return }
+        if mutedBands.contains(band) { mutedBands.remove(band) } else { mutedBands.insert(band) }
+        pushMonitor()
+        logEvent("mute bands: \(mutedBands.sorted().map { String($0 + 1) }.joined(separator: ","))")
+    }
+
+    func clearMonitor() {
+        soloBand = nil
+        mutedBands.removeAll()
+        pushMonitor()
+        logEvent("monitor cleared")
+    }
+
+    var monitorIsActive: Bool { soloBand != nil || !mutedBands.isEmpty }
+
+    private func pushMonitor() {
+        var mask: UInt32 = 0
+        for band in mutedBands where band < 32 { mask |= UInt32(1) << UInt32(band) }
+        let solo: Float = soloBand.map { frequencies[$0] } ?? 0
+        lrDSP.setMonitor(solo: solo, muteMask: mask, width: monitorWidth)
+    }
+
     // MARK: - Factory presets and per-track tone
 
     func applyFactoryPreset(_ name: String, strong: Bool) {
@@ -1235,6 +1253,47 @@ final class AudioEngineManager: ObservableObject {
         }
         recallScene(key: key)
     }
+
+    // MARK: - Diagnostics
+
+    func logEvent(_ text: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        eventLog.append(formatter.string(from: Date()) + "  " + text)
+        if eventLog.count > 60 { eventLog.removeFirst(eventLog.count - 60) }
+    }
+
+    /// Plain-text snapshot of the audio state, meant to be copied and sent when something is wrong.
+    func diagnosticsReport() -> String {
+        var lines: [String] = []
+        lines.append("EQ Pro diagnostics")
+        lines.append("engine running: \(engine.isRunning)  configured: \(isConfigured)")
+        let outFormat = engine.outputNode.outputFormat(forBus: 0)
+        lines.append("output: \(Int(outFormat.sampleRate)) Hz, \(outFormat.channelCount) ch")
+        let route = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portName + " (" + $0.portType.rawValue + ")" }
+        lines.append("route: " + (route.isEmpty ? "none" : route.joined(separator: ", ")))
+        lines.append("DSP node: \(lrDSP.isAvailable ? "ok" : "UNAVAILABLE")")
+        if isConfigured {
+            let rateA = Int(deckA.outputFormat(forBus: 0).sampleRate)
+            let rateB = Int(deckB.outputFormat(forBus: 0).sampleRate)
+            lines.append("deck A: \(rateA) Hz  deck B: \(rateB) Hz  active: \(activeDeckIsB ? "B" : "A")")
+        } else {
+            lines.append("decks: not connected yet")
+        }
+        lines.append("playing: \(isPlaying)  file: \(currentFileName ?? "-")  \(Int(currentTime)) / \(Int(duration)) s")
+        lines.append("queue: \(queue.count)  index: \(currentIndex.map { String($0 + 1) } ?? "-")  shuffle: \(shuffleEnabled)  repeat all: \(repeatAllQueue)  loop: \(loopPlayback)")
+        lines.append("auto DJ: \(autoDJEnabled)  crossfade: \(crossfadeSeconds) s  crossfading: \(isCrossfading)")
+        lines.append("EQ linked: \(eqLinked)  param linked: \(paramLinked)  listen: \(listenMode.label)")
+        lines.append("DSP on: \(dspEnabled)  EQ on: \(isEQEnabled)  param on: \(paramEnabled)  xover on: \(crossoverEnabled)")
+        lines.append("master: \(String(format: "%.1f", masterGain)) dB  trim: \(String(format: "%.1f", trimGain)) dB  auto trim: \(autoTrimEnabled)")
+        lines.append("peak: \(String(format: "%.1f", outputPeak)) dBFS  rms: \(String(format: "%.1f", outputRMS)) dBFS")
+        lines.append("import: " + (importStatus.isEmpty ? "-" : importStatus))
+        lines.append("--- events (newest last) ---")
+        lines.append(contentsOf: eventLog.isEmpty ? ["(none)"] : eventLog)
+        return lines.joined(separator: "\n")
+    }
+
+    func clearEventLog() { eventLog.removeAll() }
 
     func saveBackup() { saveScene(key: "eqpro.scene.backup") }
     func restoreBackup() { recallScene(key: "eqpro.scene.backup") }
@@ -1546,7 +1605,9 @@ final class AudioEngineManager: ObservableObject {
     func formattedTime(_ value: TimeInterval) -> String {
         guard value.isFinite else { return "0:00" }
         let seconds = max(0, Int(value))
-        return "\(seconds / 60):" + String(format: "%02d", seconds % 60)
+        let remainder = seconds % 60
+        let padded = remainder < 10 ? "0\(remainder)" : "\(remainder)"
+        return "\(seconds / 60):\(padded)"
     }
 }
 
@@ -1651,4 +1712,49 @@ enum ListenMode: Int, CaseIterable, Identifiable {
         case .right: return "Right"
         }
     }
+}
+
+/// Apple's dynamics processor. `AVAudioUnitDynamicsProcessor` is not in the iOS SDK,
+/// so the same Audio Unit is created by component description and its parameters set directly.
+final class DynamicsProcessorNode: AVAudioUnitEffect {
+    convenience init() {
+        let description = AudioComponentDescription(
+            componentType: kAudioUnitType_Effect,
+            componentSubType: kAudioUnitSubType_DynamicsProcessor,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0)
+        self.init(audioComponentDescription: description)
+    }
+
+    /// dB, the unit accepts -40...20.
+    var threshold: Float = -20 {
+        didSet { setParameter(kDynamicsProcessorParam_Threshold, min(max(threshold, -40), 20)) }
+    }
+
+    /// dB, the unit accepts 0.1...40.
+    var headRoom: Float = 5 {
+        didSet { setParameter(kDynamicsProcessorParam_HeadRoom, min(max(headRoom, 0.1), 40)) }
+    }
+
+    private func setParameter(_ parameter: AudioUnitParameterID, _ value: Float) {
+        AudioUnitSetParameter(audioUnit, parameter, kAudioUnitScope_Global, 0, value, 0)
+    }
+}
+
+/// Meter data that changes many times per second. Only small "live" views observe this object.
+@MainActor
+final class MeterHub: ObservableObject {
+    @Published var currentTime: TimeInterval = 0
+    @Published var averageSpectrum: [Double] = Array(repeating: -90, count: 64)
+    @Published var peakHoldSpectrum: [Double] = Array(repeating: -90, count: 64)
+    @Published var outputRMS: Double = -120
+    @Published var outputPeak: Double = -120
+    @Published var micRMS: Double = -120
+    @Published var micSpectrum: [Double] = Array(repeating: -90, count: 31)
+    @Published var stereoCorrelation: Double = 0
+    @Published var spectrum: [Double] = Array(repeating: -90, count: 64)
+    @Published var leftSpectrum: [Double] = Array(repeating: -90, count: 64)
+    @Published var rightSpectrum: [Double] = Array(repeating: -90, count: 64)
+    @Published var preSpectrum: [Double] = Array(repeating: -90, count: 64)
 }
