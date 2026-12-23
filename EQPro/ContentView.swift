@@ -463,7 +463,7 @@ struct ContentView: View {
             consoleRow(th("PARAMETRIC EQ"), active: audio.paramEnabled, detail: "4 bands")
             consoleRow(th("CROSSOVER FILTER"), active: audio.crossoverEnabled, detail: "HPF / LPF")
             consoleRow(th("DYNAMICS"), active: audio.compressorEnabled, detail: "Dynamics processor")
-            consoleRow(th("MASTER OUTPUT"), active: !audio.isMuted, detail: "\(audio.masterGain + audio.trimGain, specifier: "%+.1f") dB")
+            consoleRow(th("MASTER OUTPUT"), active: !audio.isMuted, detail: "\(String(format: "%+.1f", locale: .current, audio.masterGain + audio.trimGain)) dB")
             HStack { LiveMeter(title: th("RMS"), kind: .rms); LiveMeter(title: th("PEAK"), kind: .peak) }
         }.panel()
     }

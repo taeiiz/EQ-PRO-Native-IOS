@@ -1717,14 +1717,14 @@ enum ListenMode: Int, CaseIterable, Identifiable {
 /// Apple's dynamics processor. `AVAudioUnitDynamicsProcessor` is not in the iOS SDK,
 /// so the same Audio Unit is created by component description and its parameters set directly.
 final class DynamicsProcessorNode: AVAudioUnitEffect {
-    convenience init() {
+    override init() {
         let description = AudioComponentDescription(
             componentType: kAudioUnitType_Effect,
             componentSubType: kAudioUnitSubType_DynamicsProcessor,
             componentManufacturer: kAudioUnitManufacturer_Apple,
             componentFlags: 0,
             componentFlagsMask: 0)
-        self.init(audioComponentDescription: description)
+        super.init(audioComponentDescription: description)
     }
 
     /// dB, the unit accepts -40...20.
