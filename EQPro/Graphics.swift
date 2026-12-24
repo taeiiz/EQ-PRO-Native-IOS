@@ -40,7 +40,7 @@ struct LevelStrip: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color(white: 0.12))
                 Capsule()
-                    .fill(LinearGradient(colors: [Color.green, Color.yellow, Color.red],
+                    .fill(LinearGradient(colors: [Theme.accent, Color.yellow, Color.red],
                                          startPoint: .leading, endPoint: .trailing))
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: geo.size.width * fraction)
@@ -61,7 +61,7 @@ struct MiniSpectrum: View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(0..<bars, id: \.self) { i in
                 Capsule()
-                    .fill(Color.green.opacity(0.85))
+                    .fill(Theme.accent.opacity(0.85))
                     .frame(height: max(2, 22 * level(i)))
             }
         }
@@ -91,7 +91,7 @@ struct NowPlayingCard: View {
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
                 Image(systemName: playing ? "waveform" : "music.note")
                     .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(Theme.accent)
             }
             .frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 6) {
@@ -110,6 +110,8 @@ struct NowPlayingCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(white: 0.10))
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        .onAppear { meters.demand.add(0) }
+        .onDisappear { meters.demand.remove(0) }
     }
 }
 

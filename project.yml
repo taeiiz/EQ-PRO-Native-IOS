@@ -9,6 +9,8 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: 17.0
     TARGETED_DEVICE_FAMILY: "1"
     PRODUCT_BUNDLE_IDENTIFIER: com.eqpro.audio
+    MARKETING_VERSION: "1.4.0"
+    CURRENT_PROJECT_VERSION: "1"
     INFOPLIST_KEY_CFBundleDisplayName: EQ Pro
     INFOPLIST_KEY_NSAppleMusicUsageDescription: "EQ Pro does not access Apple Music library."
     INFOPLIST_KEY_NSCameraUsageDescription: "EQ Pro uses the camera only to scan preset QR codes."

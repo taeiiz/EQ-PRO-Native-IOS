@@ -17,15 +17,15 @@ func shortFrequencyText(_ frequency: Float) -> String {
     return frequency == frequency.rounded() ? "\(Int(frequency))" : String(format: "%.1f", frequency)
 }
 
-/// One vertical fader. Drag anywhere on the track; the value follows the finger directly.
+/// One vertical fader with a live LED column. Drag anywhere on the track; double-tap to reset to 0 dB.
 struct BandFader: View {
     @EnvironmentObject private var audio: AudioEngineManager
     let index: Int
     let editingRight: Bool
     @State private var dragging = false
 
-    private let trackHeight: CGFloat = 150
-    private let thumbHeight: CGFloat = 18
+    private let trackHeight: CGFloat = 260
+    private let thumbHeight: CGFloat = 20
 
     private var gain: Double {
         let values: [Double] = editingRight ? audio.rightBandGains : audio.bandGains
@@ -37,8 +37,8 @@ struct BandFader: View {
         let fraction: Double = Double((y - top) / trackHeight)
         var value: Double = (1.0 - fraction) * 24.0 - 12.0
         value = max(-12.0, min(12.0, value))
-        if abs(value) < 0.25 { value = 0 }
-        return (value * 10.0).rounded() / 10.0
+        if abs(value) < 0.2 { value = 0 }
+        return (value * 20.0).rounded() / 20.0
     }
 
     var body: some View {
@@ -49,48 +49,58 @@ struct BandFader: View {
         let centerY: CGFloat = trackHeight / 2
         let fillTop: CGFloat = min(thumbY, centerY)
         let fillHeight: CGFloat = abs(thumbY - centerY)
-        let accent: Color = gain >= 0 ? Color.green : Color.orange
+        let accent: Color = gain >= 0 ? Theme.accent : Color.orange
 
         VStack(spacing: 4) {
-            Text(String(format: "%+.1f", gain))
+            Text(String(format: "%+.2f", gain))
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(muted ? Color.red : accent)
-                .onTapGesture { audio.setBand(index, gain: 0, right: editingRight) }
-            ZStack(alignment: .top) {
-                Capsule().fill(Color(white: 0.16)).frame(width: 6, height: trackHeight)
-                    .offset(y: thumbHeight / 2)
-                Rectangle().fill(Color.gray.opacity(0.6)).frame(width: 24, height: 1)
-                    .offset(y: thumbHeight / 2 + centerY)
-                Rectangle().fill(accent.opacity(0.85)).frame(width: 6, height: fillHeight)
-                    .offset(y: thumbHeight / 2 + fillTop)
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(muted ? Color.red : (solo ? Color.yellow : Color.white))
-                    .frame(width: 30, height: thumbHeight)
-                    .shadow(color: Color.black.opacity(0.5), radius: 2, y: 1)
-                    .offset(y: thumbY)
-            }
-            .frame(width: 40, height: trackHeight + thumbHeight, alignment: .top)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if !dragging {
-                            dragging = true
-                            audio.selectedEQBand = index
-                            audio.beginBandEdit()
+            HStack(alignment: .top, spacing: 3) {
+                BandLED(frequency: audio.frequencies[index])
+                    .frame(height: trackHeight)
+                    .padding(.top, thumbHeight / 2)
+                ZStack(alignment: .top) {
+                    Capsule().fill(Color(white: 0.16)).frame(width: 6, height: trackHeight)
+                        .offset(y: thumbHeight / 2)
+                    Rectangle().fill(Color.gray.opacity(0.6)).frame(width: 24, height: 1)
+                        .offset(y: thumbHeight / 2 + centerY)
+                    Rectangle().fill(accent.opacity(0.85)).frame(width: 6, height: fillHeight)
+                        .offset(y: thumbHeight / 2 + fillTop)
+                    Circle()
+                        .fill(muted ? Color.red : (solo ? Color.yellow : Color.white))
+                        .frame(width: thumbHeight + 6, height: thumbHeight + 6)
+                        .shadow(color: Color.black.opacity(0.5), radius: 2, y: 1)
+                        .offset(y: thumbY - 3)
+                }
+                .frame(width: 34, height: trackHeight + thumbHeight, alignment: .top)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            if !dragging {
+                                dragging = true
+                                audio.selectedEQBand = index
+                                audio.beginBandEdit()
+                            }
+                            audio.setBand(index, gain: gain(forY: value.location.y), right: editingRight)
                         }
-                        audio.setBand(index, gain: gain(forY: value.location.y), right: editingRight)
+                        .onEnded { _ in
+                            dragging = false
+                            audio.endBandEdit()
+                        }
+                )
+                .simultaneousGesture(
+                    TapGesture(count: 2).onEnded {
+                        audio.selectedEQBand = index
+                        audio.setBand(index, gain: 0, right: editingRight)
                     }
-                    .onEnded { _ in
-                        dragging = false
-                        audio.endBandEdit()
-                    }
-            )
+                )
+            }
             Button { audio.selectedEQBand = index } label: {
                 Text(shortFrequencyText(audio.frequencies[index]))
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(selected ? Color.black : Color.gray)
-                    .frame(width: 36, height: 18)
+                    .frame(width: 42, height: 18)
                     .background(selected ? Color.cyan : Color(white: 0.12))
                     .clipShape(RoundedRectangle(cornerRadius: 5))
             }
@@ -100,7 +110,7 @@ struct BandFader: View {
                 .foregroundStyle(solo ? Color.yellow : Color.red)
                 .frame(height: 11)
         }
-        .frame(width: 42)
+        .frame(width: 50)
     }
 }
 
@@ -155,8 +165,8 @@ struct EQOverviewStrip: View {
                     }
                     area.addLine(to: CGPoint(x: size.width, y: mid))
                     area.closeSubpath()
-                    context.fill(area, with: .color(Color.green.opacity(0.25)))
-                    context.stroke(line, with: .color(Color.green), lineWidth: 2)
+                    context.fill(area, with: .color(Theme.accent.opacity(0.25)))
+                    context.stroke(line, with: .color(Theme.accent), lineWidth: 2)
                 }
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.white.opacity(0.10))
@@ -179,13 +189,16 @@ struct EQOverviewStrip: View {
     }
 }
 
-/// The whole EQ console: LED spectrum, overview bar, faders and the selected-band tools.
+/// The whole EQ console: LED spectrum with numbers, tall faders with live LEDs, the selected-band tools,
+/// and the overview bar with the adjusted EQ curve at the bottom.
 struct EQConsoleView: View {
     @EnvironmentObject private var audio: AudioEngineManager
     let editingRight: Bool
     @State private var scrollID: Int? = 0
+    @State private var fineOffset: Double = 0
+    @State private var fineCenter: Double = 0
 
-    private let visibleCount = 7
+    private let visibleCount = 6
 
     private var indices: [Int] { audio.displayBandIndices }
 
@@ -207,11 +220,15 @@ struct EQConsoleView: View {
         return band < values.count ? values[band] : 0
     }
 
+    private func setGain(_ band: Int, _ value: Double) {
+        let clamped: Double = max(-12, min(12, (value * 100).rounded() / 100))
+        audio.setBand(band, gain: clamped, right: editingRight)
+    }
+
     private func nudge(_ delta: Double) {
         let band: Int = audio.selectedEQBand
-        let value: Double = max(-12, min(12, ((currentGain(band) + delta) * 10).rounded() / 10))
         audio.beginBandEdit()
-        audio.setBand(band, gain: value, right: editingRight)
+        setGain(band, currentGain(band) + delta)
         audio.endBandEdit()
     }
 
@@ -220,13 +237,12 @@ struct EQConsoleView: View {
             Text("LIVE SPECTRUM (สเปกตรัมสด) • เส้นฟ้า = ย่านที่เลือก • เหลือง = SOLO • แดง = MUTE")
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(Color.gray)
-            LEDSpectrum(source: .output, markers: markers, height: 96)
-            Text("EQ OVERVIEW (ภาพรวมเส้นโค้ง EQ) • ลากเพื่อเลื่อนแถบเฟเดอร์")
+            LEDSpectrum(source: .output, markers: markers, height: 96, showAxis: true, showReadout: true)
+            Text("FADERS (เฟเดอร์ 31 ย่าน) • แถบ LED ข้างเฟเดอร์ = ระดับเสียงจริงของแต่ละความถี่ • ดับเบิลแตะลูกกลม = รีเซ็ต 0 dB")
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(Color.gray)
-            EQOverviewStrip(editingRight: editingRight, indices: indices, visibleCount: visibleCount, scrollID: $scrollID)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 4) {
+                HStack(alignment: .top, spacing: 2) {
                     ForEach(indices, id: \.self) { index in
                         BandFader(index: index, editingRight: editingRight)
                             .id(index)
@@ -236,6 +252,10 @@ struct EQConsoleView: View {
             }
             .scrollPosition(id: $scrollID)
             bandTools
+            Text("EQ OVERVIEW (ภาพรวมเส้นโค้ง EQ ที่ปรับแล้ว) • ลากเพื่อเลื่อนแถบเฟเดอร์ด้านบน")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color.gray)
+            EQOverviewStrip(editingRight: editingRight, indices: indices, visibleCount: visibleCount, scrollID: $scrollID)
         }
     }
 
@@ -243,6 +263,13 @@ struct EQConsoleView: View {
         let band: Int = min(max(audio.selectedEQBand, 0), audio.frequencies.count - 1)
         let solo: Bool = audio.soloBand == band
         let muted: Bool = audio.mutedBands.contains(band)
+        let fineBinding = Binding<Double>(
+            get: { fineOffset },
+            set: { newValue in
+                fineOffset = newValue
+                setGain(band, fineCenter + newValue)
+            }
+        )
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("BAND \(band + 1) • \(frequencyText(audio.frequencies[band]))")
@@ -250,16 +277,28 @@ struct EQConsoleView: View {
                     .foregroundStyle(Color.cyan)
                 Text("(ย่านที่เลือก)").font(.system(size: 10)).foregroundStyle(Color.gray)
                 Spacer()
-                Text(String(format: "%+.1f dB", currentGain(band)))
+                Text(String(format: "%+.2f dB", currentGain(band)))
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(Theme.accent)
             }
-            HStack(spacing: 8) {
-                ForEach([("−0.5", -0.5), ("−0.1", -0.1), ("+0.1", 0.1), ("+0.5", 0.5)], id: \.0) { item in
+            Text("FINE (ปรับละเอียด) ±3 dB รอบค่าปัจจุบัน • ลากแล้วปล่อยจะตั้งศูนย์กลางใหม่ • เลื่อนนิ้วออกจากรางเพื่อช้าลง")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color.gray)
+            ResetSlider(value: fineBinding, range: -3...3, defaultValue: 0,
+                        onBegan: { fineCenter = currentGain(band); audio.beginBandEdit() },
+                        onEnded: { fineOffset = 0; audio.endBandEdit() },
+                        onReset: { fineOffset = 0; setGain(band, 0) })
+            HStack(spacing: 6) {
+                ForEach([("−1", -1.0), ("−0.5", -0.5), ("−0.1", -0.1), ("−0.05", -0.05)], id: \.0) { item in
                     Button(item.0) { nudge(item.1) }.buttonStyle(PanelButtonStyle())
                 }
-                Button("0 dB") { audio.setBand(band, gain: 0, right: editingRight) }
-                    .buttonStyle(PanelButtonStyle())
+            }
+            .font(.system(size: 11, weight: .bold, design: .monospaced))
+            HStack(spacing: 6) {
+                ForEach([("+0.05", 0.05), ("+0.1", 0.1), ("+0.5", 0.5), ("+1", 1.0)], id: \.0) { item in
+                    Button(item.0) { nudge(item.1) }.buttonStyle(PanelButtonStyle())
+                }
+                Button("0 dB") { setGain(band, 0) }.buttonStyle(PanelButtonStyle())
             }
             .font(.system(size: 11, weight: .bold, design: .monospaced))
             HStack(spacing: 8) {
@@ -300,7 +339,7 @@ struct EQConsoleView: View {
                 Spacer()
                 Button("ล้างทั้งหมด (CLEAR)") { audio.clearMonitor() }
                     .font(.system(size: 10, weight: .bold))
-                    .tint(.green)
+                    .tint(Theme.accent)
                     .disabled(!audio.monitorIsActive)
             }
             Text("SOLO ฟังเฉพาะความถี่นั้น (band-pass 4 อันดับ) • MUTE ตัดความถี่นั้นออก (notch ซ้อน 2 ชั้น) เลือก MUTE ได้หลายย่านพร้อมกัน ใช้เพื่อฟังเท่านั้น ไม่เปลี่ยนค่า EQ ที่บันทึก และไม่ถูกบันทึกในพรีเซ็ต ปิดเมื่อเลิกใช้")

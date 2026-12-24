@@ -234,15 +234,18 @@ final class StereoDSPRenderer {
             for frame in 0..<frameCount {
                 let left = result[frame * 2]
                 let right = result[frame * 2 + 1]
-                let value: Float
+                let outLeft: Float
+                let outRight: Float
                 switch listenMode {
-                case 1: value = (left + right) * 0.5
-                case 2: value = (left - right) * 0.5
-                case 3: value = left
-                default: value = right
+                case 1: outLeft = (left + right) * 0.5; outRight = outLeft
+                case 2: outLeft = (left - right) * 0.5; outRight = outLeft
+                case 3: outLeft = left; outRight = left           // left sent to both speakers
+                case 4: outLeft = right; outRight = right         // right sent to both speakers
+                case 5: outLeft = left; outRight = 0              // left channel only, right speaker silent
+                default: outLeft = 0; outRight = right            // right channel only, left speaker silent
                 }
-                result[frame * 2] = value
-                result[frame * 2 + 1] = value
+                result[frame * 2] = outLeft
+                result[frame * 2 + 1] = outRight
             }
         }
 
@@ -307,6 +310,11 @@ final class StereoDSPAudioUnit: AUAudioUnit {
     override var channelCapabilities: [NSNumber]? { [1, 1, 2, 2] }
 
     override func allocateRenderResources() throws {
+        // The engine sets each bus format from its own connection. If they differ, let the output follow the input.
+        if inputBus.format.channelCount != outputBus.format.channelCount
+            || inputBus.format.sampleRate != outputBus.format.sampleRate {
+            _ = try? outputBus.setFormat(inputBus.format)
+        }
         guard inputBus.format.channelCount == outputBus.format.channelCount,
               inputBus.format.sampleRate == outputBus.format.sampleRate else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_FormatNotSupported))
