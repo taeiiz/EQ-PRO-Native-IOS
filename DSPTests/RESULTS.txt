@@ -1,0 +1,10 @@
+checks=880 failures=0 seed=1
+checks=880 failures=0 seed=2
+checks=880 failures=0 seed=3
+checks=880 failures=0 seed=4
+checks=880 failures=0 seed=5
+checks=880 failures=0 seed=6
+checks=880 failures=0 seed=7
+checks=880 failures=0 seed=8
+checks=880 failures=0 seed=9
+checks=880 failures=0 seed=10

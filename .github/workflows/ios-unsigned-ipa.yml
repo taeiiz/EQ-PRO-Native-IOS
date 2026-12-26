@@ -1,0 +1,69 @@
+name: EQ Pro Native - Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify available Xcode
+        run: xcodebuild -version
+
+      - name: Stamp build info
+        run: |
+          # The app shows version, build number, commit and build time (Settings, INFO, diagnostics).
+          sed -i '' "s/static let commit = \"local\"/static let commit = \"${GITHUB_SHA::7}\"/" EQPro/Theme.swift
+          sed -i '' "s/static let builtAt = \"local build\"/static let builtAt = \"$(date -u '+%Y-%m-%d %H:%M UTC')\"/" EQPro/Theme.swift
+          grep -n 'static let commit\|static let builtAt' EQPro/Theme.swift
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project EQPro.xcodeproj \
+            -scheme EQPro \
+            -sdk iphoneos \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build 2>&1 | tee build.log
+
+      - name: Show compiler errors
+        if: failure()
+        run: grep -E "error:" build.log | sort -u | head -60 || true
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R "build/Build/Products/Release-iphoneos/EQ Pro.app" Payload/
+          /usr/bin/zip -r app-eq-pro-unsigned.ipa Payload
+          rm -rf Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-eq-pro-unsigned-build${{ github.run_number }}
+          path: app-eq-pro-unsigned.ipa
+          if-no-files-found: error
