@@ -2,6 +2,12 @@ name: EQ Pro Native - Unsigned IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      project_zip:
+        description: ZIP archive containing the XcodeGen project
+        required: true
+        default: EQ-Pro-Native-iOS-LR-DSP 10.zip
+        type: string
   push:
     branches: [ main ]
 
@@ -12,6 +18,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Select project source
+        env:
+          PROJECT_ZIP: ${{ inputs.project_zip }}
+        run: |
+          if [ -n "$PROJECT_ZIP" ]; then
+            test -f "$PROJECT_ZIP"
+            SOURCE_ROOT="$RUNNER_TEMP/eq-pro-source"
+            mkdir -p "$SOURCE_ROOT"
+            unzip -q "$PROJECT_ZIP" -d "$SOURCE_ROOT"
+            PROJECT_NAME="$(unzip -Z -1 "$PROJECT_ZIP" | sed -n '1{s#/.*##;p;}')"
+            test -n "$PROJECT_NAME"
+            PROJECT_DIR="$SOURCE_ROOT/$PROJECT_NAME"
+          else
+            PROJECT_DIR="$GITHUB_WORKSPACE"
+          fi
+          test -f "$PROJECT_DIR/project.yml"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
       - name: Verify available Xcode
         run: xcodebuild -version
 
@@ -19,10 +43,11 @@ jobs:
         run: brew install xcodegen
 
       - name: Generate project
-        run: xcodegen generate
+        run: cd "$PROJECT_DIR" && xcodegen generate
 
       - name: Build unsigned app
         run: |
+          cd "$PROJECT_DIR"
           set -o pipefail
           xcodebuild \
             -project EQPro.xcodeproj \
@@ -30,13 +55,13 @@ jobs:
             -sdk iphoneos \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
+            -derivedDataPath "$RUNNER_TEMP/eq-pro-derived" \
             CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tee build.log
+            build 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Show compiler errors
         if: failure()
-        run: grep -E "error:" build.log | sort -u | head -60 || true
+        run: grep -E "error:" "$GITHUB_WORKSPACE/build.log" | sort -u | head -60 || true
 
       - name: Upload build log
         if: always()
@@ -46,12 +71,23 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
+      - name: Verify background audio is declared
+        run: |
+          PLIST="$RUNNER_TEMP/eq-pro-derived/Build/Products/Release-iphoneos/EQ Pro.app/Info.plist"
+          if ! /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST" 2>/dev/null | grep -q audio; then
+            echo "::warning::UIBackgroundModes(audio) missing from the build, adding it to the app Info.plist"
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$PLIST"
+          fi
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST"
+
       - name: Package unsigned IPA
         run: |
-          mkdir -p Payload
-          cp -R "build/Build/Products/Release-iphoneos/EQ Pro.app" Payload/
-          /usr/bin/zip -r app-eq-pro-unsigned.ipa Payload
-          rm -rf Payload
+          PACKAGE_DIR="$RUNNER_TEMP/eq-pro-package"
+          mkdir -p "$PACKAGE_DIR/Payload"
+          cp -R "$RUNNER_TEMP/eq-pro-derived/Build/Products/Release-iphoneos/EQ Pro.app" "$PACKAGE_DIR/Payload/"
+          cd "$PACKAGE_DIR"
+          /usr/bin/zip -qr "$GITHUB_WORKSPACE/app-eq-pro-unsigned.ipa" Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
